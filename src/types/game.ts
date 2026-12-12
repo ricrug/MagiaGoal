@@ -1,6 +1,14 @@
 export type Faction = 'fairies' | 'witches';
 
-export type StadiumId = 'altea' | 'nubiluna' | 'fontearsa' | 'chiararocca';
+export type StadiumId =
+  | 'altea'
+  | 'nubiluna'
+  | 'fontearsa'
+  | 'chiararocca'
+  | 'solaria'
+  | 'gelosfera'
+  | 'selvaverde'
+  | 'pyromonte';
 
 export type Difficulty = 'apprendista' | 'incantatore' | 'leggenda';
 

@@ -1,7 +1,11 @@
 import alteaPreview from '../assets/images/arena_altea_sky.jpg';
 import chiararoccaPreview from '../assets/images/arena_chiararocca_crystal.jpg';
 import fontearsaPreview from '../assets/images/arena_fontearsa_colosseum.jpg';
+import gelosferaPreview from '../assets/images/arena_gelosfera_ice_1797079960785.jpg';
 import nubilunaPreview from '../assets/images/arena_nubiluna_citadel.jpg';
+import pyromontePreview from '../assets/images/arena_pyromonte_volcano_1797079969177.jpg';
+import selvaverdePreview from '../assets/images/arena_selvaverde_forest_1797079964326.jpg';
+import solariaPreview from '../assets/images/arena_solaria_sun_1797079961198.jpg';
 import type {
   BallSkin,
   CharacterDef,
@@ -320,6 +324,74 @@ export const STADIUMS: StadiumDef[] = [
     gravityScale: 0.9,
     ballSpeedBonus: 1.05,
   },
+  {
+    id: 'solaria',
+    name: 'Terrazza Dorata di Solaria',
+    subtitle: 'Regno del Sole Eterno',
+    description: 'Colosseo di marmo bianco sospeso sopra nuvole d’oro, coronato da cristalli d’ambra e campi solari.',
+    previewImage: solariaPreview,
+    turfPrimary: '#2e7d32',
+    turfSecondary: '#3fa34d',
+    lineColor: '#fef08a',
+    skyTop: '#7c2d12',
+    skyHorizon: '#f59e0b',
+    crystalColor: '#fbbf24',
+    stoneColor: '#f5efe6',
+    rimLightColor: '#fde047',
+    gravityScale: 1.02,
+    ballSpeedBonus: 1.06,
+  },
+  {
+    id: 'gelosfera',
+    name: 'Ghiacciaio di Gelosfera',
+    subtitle: 'Picco Boreale',
+    description: 'Arena di ghiaccio cristallino sotto l’aurora boreale: superficie rapidissima e tiri scivolosi ad alta velocità.',
+    previewImage: gelosferaPreview,
+    turfPrimary: '#0d6e7a',
+    turfSecondary: '#14949f',
+    lineColor: '#e0f2fe',
+    skyTop: '#04142b',
+    skyHorizon: '#0f4c5c',
+    crystalColor: '#34d399',
+    stoneColor: '#bae6fd',
+    rimLightColor: '#67e8f9',
+    gravityScale: 0.95,
+    ballSpeedBonus: 1.12,
+  },
+  {
+    id: 'selvaverde',
+    name: 'Santuario di Selvaverde',
+    subtitle: 'Foresta Sospesa',
+    description: 'Stadio botanico intrecciato alle radici dell’Albero Antico tra cascate, petali rosa e gravità leggera.',
+    previewImage: selvaverdePreview,
+    turfPrimary: '#1f7a38',
+    turfSecondary: '#329b45',
+    lineColor: '#f0fdf4',
+    skyTop: '#0369a1',
+    skyHorizon: '#7dd3fc',
+    crystalColor: '#f472b6',
+    stoneColor: '#8d6e63',
+    rimLightColor: '#bbf7d0',
+    gravityScale: 0.88,
+    ballSpeedBonus: 0.99,
+  },
+  {
+    id: 'pyromonte',
+    name: 'Cratere di Pyromonte',
+    subtitle: 'Forgia della Fenice',
+    description: 'Fortezza vulcanica d’ossidiana circondata da cascate di magma: gravità intensa e conclusioni infuocate.',
+    previewImage: pyromontePreview,
+    turfPrimary: '#1c1917',
+    turfSecondary: '#292524',
+    lineColor: '#fbbf24',
+    skyTop: '#1c0a09',
+    skyHorizon: '#9a3412',
+    crystalColor: '#f97316',
+    stoneColor: '#44403c',
+    rimLightColor: '#fb923c',
+    gravityScale: 1.08,
+    ballSpeedBonus: 1.1,
+  },
 ];
 
 export function getStadiumById(id: string): StadiumDef {
@@ -384,7 +456,16 @@ export const DEFAULT_CUSTOMIZATION: TeamCustomization = {
 
 const VALID_WING_STYLES: WingStyle[] = ['iridescent', 'crystal', 'shadow', 'starlight'];
 const VALID_BALL_SKINS: BallSkin[] = ['phoenix_orb', 'frost_core', 'solar_sphere', 'star_prism'];
-const VALID_STADIUM_IDS: StadiumId[] = ['altea', 'nubiluna', 'fontearsa', 'chiararocca'];
+const VALID_STADIUM_IDS: StadiumId[] = [
+  'altea',
+  'nubiluna',
+  'fontearsa',
+  'chiararocca',
+  'solaria',
+  'gelosfera',
+  'selvaverde',
+  'pyromonte',
+];
 
 export function sanitizeTeamCustomization(raw: Partial<TeamCustomization>): TeamCustomization {
   const teamSize = raw.teamSize === 6 ? 6 : 3;

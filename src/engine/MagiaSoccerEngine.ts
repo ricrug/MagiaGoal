@@ -665,7 +665,7 @@ export class MagiaSoccerEngine {
     this.updateCameraTransform(1);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    this.sharedCharAssets = createSharedCharacterAssets(maxAniso);
+    this.sharedCharAssets = createSharedCharacterAssets(maxAniso, this.isLowPowerMode);
 
     this.setupLights();
     this.buildFloatingStadium(maxAniso);
@@ -1738,8 +1738,10 @@ export class MagiaSoccerEngine {
     const finalPlayerChars = playerChars.slice(0, teamSize);
     const playerSlots = this.getFormationSlots(teamSize, 'player');
 
+    const squadNumbers = [10, 7, 1, 9, 4, 11];
     finalPlayerChars.forEach((def, idx) => {
       const slot = playerSlots[idx];
+      const jerseyNumber = slot.role === 'gk' ? 1 : (squadNumbers[idx] ?? idx + 1);
       const rig = buildHyperRealisticCharacter(
         def,
         this.config.kitPrimary,
@@ -1752,6 +1754,7 @@ export class MagiaSoccerEngine {
         this.trackGeo,
         this.trackMat,
         this.trackTex,
+        jerseyNumber,
       );
       rig.root.position.set(slot.x, 0, slot.z);
       this.scene.add(rig.root);
@@ -1804,6 +1807,7 @@ export class MagiaSoccerEngine {
 
     aiChars.forEach((def, idx) => {
       const slot = aiSlots[idx];
+      const jerseyNumber = slot.role === 'gk' ? 1 : (squadNumbers[idx] ?? idx + 1);
       const rig = buildHyperRealisticCharacter(
         def,
         aiKitPrimary,
@@ -1816,6 +1820,7 @@ export class MagiaSoccerEngine {
         this.trackGeo,
         this.trackMat,
         this.trackTex,
+        jerseyNumber,
       );
       rig.root.position.set(slot.x, 0, slot.z);
       this.scene.add(rig.root);
@@ -3608,19 +3613,23 @@ export class MagiaSoccerEngine {
         p.animPhase += dt * 2.2;
       }
 
-      // Articulated 3D kinematics: stride, flight/jump, slide tackle, knee bend, arm swing, kick, cast, wing flap
+      // Articulated 3D kinematics: stride, flight/jump, slide tackle, knee & elbow bend, torso twist, head gaze, kick, cast, wing flap
       if (p.stunTimer > 0) {
         rig.bodyPivot.position.y = p.y;
         rig.torso.rotation.x = 0.12;
+        rig.torso.rotation.y = 0;
         rig.torso.rotation.z = Math.sin(elapsed * 18) * 0.18;
         rig.legL.rotation.x = 0;
         rig.legR.rotation.x = 0;
         rig.kneeL.rotation.x = 0.2;
         rig.kneeR.rotation.x = 0.2;
+        rig.elbowL.rotation.x = -0.35;
+        rig.elbowR.rotation.x = -0.35;
       } else if (p.slideTimer > 0) {
         const s = Math.sin((p.slideTimer / 0.44) * Math.PI);
         rig.bodyPivot.position.y = p.y - 0.34 * s;
         rig.torso.rotation.x = -0.78 * s;
+        rig.torso.rotation.y = -0.22 * s;
         rig.torso.rotation.z = 0.14 * s;
         rig.legR.rotation.x = -1.38 * s;
         rig.kneeR.rotation.x = 0.08;
@@ -3630,34 +3639,44 @@ export class MagiaSoccerEngine {
         rig.armR.rotation.z = 1.05 * s;
         rig.armL.rotation.x = 0.35 * s;
         rig.armR.rotation.x = -0.25 * s;
+        rig.elbowL.rotation.x = -0.45 * s;
+        rig.elbowR.rotation.x = -0.55 * s;
       } else if (p.castTimer > 0) {
         rig.bodyPivot.position.y = p.y + 0.32 + Math.sin(elapsed * 14) * 0.06;
         rig.torso.rotation.x = -0.15;
+        rig.torso.rotation.y = 0;
         rig.torso.rotation.z = 0;
         rig.armL.rotation.z = -2.4;
         rig.armR.rotation.z = 2.4;
+        rig.elbowL.rotation.x = -0.3;
+        rig.elbowR.rotation.x = -0.3;
         rig.legL.rotation.x = 0.25;
         rig.legR.rotation.x = -0.25;
         rig.kneeL.rotation.x = 0.45;
         rig.kneeR.rotation.x = 0.3;
       } else if (p.kickTimer > 0) {
         const k = p.kickTimer / 0.36;
+        const kickArc = Math.sin(k * Math.PI);
         rig.bodyPivot.position.y = p.y + 0.06;
         rig.torso.rotation.x = 0.18;
+        rig.torso.rotation.y = -kickArc * 0.28;
         rig.torso.rotation.z = 0;
-        rig.legR.rotation.x = -Math.sin(k * Math.PI) * 1.15;
-        rig.kneeR.rotation.x = Math.sin(k * Math.PI) * 0.35;
+        rig.legR.rotation.x = -kickArc * 1.15;
+        rig.kneeR.rotation.x = kickArc * 0.35;
         rig.legL.rotation.x = 0.2;
         rig.kneeL.rotation.x = 0.25;
         rig.armL.rotation.x = -0.65;
         rig.armR.rotation.x = 0.55;
-        rig.armL.rotation.z = 0;
-        rig.armR.rotation.z = 0;
+        rig.armL.rotation.z = -0.24;
+        rig.armR.rotation.z = 0.24;
+        rig.elbowL.rotation.x = -0.75;
+        rig.elbowR.rotation.x = -0.55;
       } else if (p.y > 0.14) {
         // Fairy Jump & Wing Flight aerial glide pose
         const hoverBob = p.isFlying ? Math.sin(elapsed * 10 + i) * 0.05 : 0;
         rig.bodyPivot.position.y = p.y + hoverBob;
         rig.torso.rotation.x = p.isFlying ? 0.32 + Math.min(0.22, speed * 0.03) : 0.14;
+        rig.torso.rotation.y = 0;
         rig.torso.rotation.z = 0;
         rig.legL.rotation.x = 0.34;
         rig.legR.rotation.x = 0.18;
@@ -3667,11 +3686,14 @@ export class MagiaSoccerEngine {
         rig.armR.rotation.x = -0.35;
         rig.armL.rotation.z = -0.92;
         rig.armR.rotation.z = 0.92;
+        rig.elbowL.rotation.x = -0.4;
+        rig.elbowR.rotation.x = -0.4;
       } else if (isMoving) {
         const stride = Math.sin(p.animPhase);
         const strideAmp = Math.min(0.85, speed * 0.14);
         rig.bodyPivot.position.y = Math.abs(Math.cos(p.animPhase)) * 0.07;
         rig.torso.rotation.x = Math.min(0.24, speed * 0.04);
+        rig.torso.rotation.y = -stride * strideAmp * 0.18;
         rig.torso.rotation.z = 0;
         rig.legL.rotation.x = stride * strideAmp;
         rig.legR.rotation.x = -stride * strideAmp;
@@ -3681,10 +3703,13 @@ export class MagiaSoccerEngine {
         rig.armR.rotation.x = stride * strideAmp * 0.85;
         rig.armL.rotation.z = -0.18;
         rig.armR.rotation.z = 0.18;
+        rig.elbowL.rotation.x = -0.58 - Math.max(0, -stride) * 0.45;
+        rig.elbowR.rotation.x = -0.58 - Math.max(0, stride) * 0.45;
       } else {
         // Breathing idle stance
         rig.bodyPivot.position.y = Math.sin(p.animPhase) * 0.02;
         rig.torso.rotation.x = 0;
+        rig.torso.rotation.y = Math.sin(p.animPhase * 0.5) * 0.04;
         rig.torso.rotation.z = 0;
         rig.legL.rotation.x = 0.04;
         rig.legR.rotation.x = -0.04;
@@ -3694,7 +3719,22 @@ export class MagiaSoccerEngine {
         rig.armR.rotation.x = 0;
         rig.armL.rotation.z = -0.18;
         rig.armR.rotation.z = 0.18;
+        rig.elbowL.rotation.x = -0.22;
+        rig.elbowR.rotation.x = -0.22;
       }
+
+      // Natural head gaze tracking toward the ball (zero allocations)
+      const ballDx = this.ballPos.x - p.x;
+      const ballDz = this.ballPos.z - p.z;
+      const desiredYaw = Math.atan2(ballDx, ballDz);
+      let relYaw = desiredYaw - p.yaw;
+      while (relYaw > Math.PI) relYaw -= Math.PI * 2;
+      while (relYaw < -Math.PI) relYaw += Math.PI * 2;
+      rig.headGroup.rotation.y = Math.max(-0.52, Math.min(0.52, relYaw * 0.55));
+      rig.headGroup.rotation.x = Math.max(
+        -0.28,
+        Math.min(0.2, -(this.ballPos.y - 1.1) * 0.08 - rig.torso.rotation.x * 0.35),
+      );
 
       // Iridescent wing flutter (faster and wider during fairy flight)
       const wingFreq = p.isFlying ? 24 : p.castTimer > 0 ? 18 : isMoving ? 12 : 5.5;
