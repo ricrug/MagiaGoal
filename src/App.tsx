@@ -9,7 +9,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { DEFAULT_CUSTOMIZATION, sanitizeTeamCustomization } from './data/gameData';
 import type { MatchRecord, MatchStats, TeamCustomization } from './types/game';
 import { computeMatchPoints } from './utils/scoring';
-import { enterFullscreen } from './utils/fullscreen';
+import { enterFullscreen, exitFullscreen } from './utils/fullscreen';
 
 type ActiveTab = 'match' | 'customize' | 'scores';
 
@@ -58,6 +58,11 @@ function MagiaGoalApp() {
     setMode('playing');
   }, []);
 
+  const exitMatch = useCallback(() => {
+    void exitFullscreen();
+    setMode('menu');
+  }, []);
+
   const handleMatchCompleted = (stats: MatchStats) => {
     const pointsEarned = computeMatchPoints(stats, config.difficulty);
     const localRec: MatchRecord = {
@@ -97,7 +102,7 @@ function MagiaGoalApp() {
     return (
       <MatchArenaView
         config={config}
-        onExitToMenu={() => setMode('menu')}
+        onExitToMenu={exitMatch}
         onMatchCompleted={handleMatchCompleted}
       />
     );

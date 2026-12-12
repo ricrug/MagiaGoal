@@ -1,15 +1,9 @@
-import { Maximize2, Minimize2, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getFactionDisplayName, getStadiumDisplayName } from '../data/gameData';
 import { MagiaSoccerEngine } from '../engine/MagiaSoccerEngine';
 import { soundEngine } from '../engine/soundEffects';
-import {
-  enterFullscreen,
-  isFullscreenActive,
-  isFullscreenSupported,
-  subscribeFullscreenChange,
-  toggleFullscreen,
-} from '../utils/fullscreen';
+import { enterFullscreen, exitFullscreen, isFullscreenActive } from '../utils/fullscreen';
 import { computeMatchPoints } from '../utils/scoring';
 import type { LiveMatchHudState, MatchStats, TeamCustomization } from '../types/game';
 import { MobileControlsOverlay } from './MobileControlsOverlay';
@@ -40,8 +34,6 @@ export function MatchArenaView({
   const touchMoveRef = useRef({ x: 0, y: 0 });
   const [rematchNonce, setRematchNonce] = useState(0);
   const [muted, setMuted] = useState(soundEngine.muted);
-  const [canFullscreen] = useState(() => isFullscreenSupported());
-  const [isFullscreen, setIsFullscreen] = useState(() => isFullscreenActive());
 
   const [hud, setHud] = useState<LiveMatchHudState>({
     playerScore: 0,
@@ -165,22 +157,46 @@ export function MatchArenaView({
     };
   }, []);
 
+  // Handle tablet/Android Back gesture smoothly instead of trapping or killing the app
   useEffect(() => {
-    return subscribeFullscreenChange(setIsFullscreen);
-  }, []);
+    if (typeof window === 'undefined') return;
+    let exitedViaBack = false;
+    window.history.pushState({ magiaGoalArena: true }, '');
+    const onPopState = () => {
+      if (isFullscreenActive()) {
+        void exitFullscreen();
+      }
+      const engine = engineRef.current;
+      if (engine && !engine.getPaused()) {
+        engine.setPaused(true);
+        window.history.pushState({ magiaGoalArena: true }, '');
+        return;
+      }
+      exitedViaBack = true;
+      onExitToMenu();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (!exitedViaBack && window.history.state?.magiaGoalArena) {
+        window.history.back();
+      }
+    };
+  }, [onExitToMenu]);
 
   const toggleMute = () => {
     soundEngine.muted = !soundEngine.muted;
     setMuted(soundEngine.muted);
   };
 
-  const handleToggleFullscreen = () => {
-    void toggleFullscreen();
-  };
-
   const handleRematch = () => {
     void enterFullscreen();
     setRematchNonce((n) => n + 1);
+  };
+
+  const handleExitToMenu = () => {
+    void exitFullscreen();
+    onExitToMenu();
   };
 
   const playerLabel = getFactionDisplayName(config.faction, config.customFactionNames);
@@ -240,18 +256,6 @@ export function MatchArenaView({
             <span className="text-slate-500">·</span>
             <span className="text-slate-300">{stadiumName}</span>
           </div>
-
-          {canFullscreen && (
-            <button
-              type="button"
-              onClick={handleToggleFullscreen}
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-[#0b0d1c]/88 text-slate-200 hover:bg-slate-800"
-              aria-label={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
-              title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
-            >
-              {isFullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
-            </button>
-          )}
 
           <button
             type="button"
@@ -395,7 +399,7 @@ export function MatchArenaView({
               </button>
               <button
                 type="button"
-                onClick={onExitToMenu}
+                onClick={handleExitToMenu}
                 className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-transparent px-4 font-medium text-slate-300 hover:bg-white/5"
               >
                 <X className="h-4 w-4" />
@@ -484,7 +488,7 @@ export function MatchArenaView({
               </button>
               <button
                 type="button"
-                onClick={onExitToMenu}
+                onClick={handleExitToMenu}
                 className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-semibold text-slate-100 hover:bg-white/10"
               >
                 Menu Principale

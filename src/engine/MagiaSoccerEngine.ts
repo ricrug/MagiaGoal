@@ -1370,10 +1370,19 @@ export class MagiaSoccerEngine {
     this.input.flyHeld = held;
   }
 
-  public togglePause(): void {
-    this.isPaused = !this.isPaused;
+  public getPaused(): boolean {
+    return this.isPaused;
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.isPaused === paused) return;
+    this.isPaused = paused;
     soundEngine.setStadiumPaused(this.isPaused);
     this.emitHud();
+  }
+
+  public togglePause(): void {
+    this.setPaused(!this.isPaused);
   }
 
   private resetPositions(): void {
@@ -1737,16 +1746,14 @@ export class MagiaSoccerEngine {
   }
 
   private controlHumanPlayer(p: PlayerEntity, dt: number): void {
-    // Grounded, realistic pace so building attacks across 60-unit pitch takes tactical time
-    const baseSpeed = 4.15 + p.def.stats.speed * 0.22;
+    const baseSpeed = 6.0 + p.def.stats.speed * 0.28;
     const isAiming = this.input.shootHeld && this.ballOwner === p;
     const mult =
       (p.dashTimer > 0 ? 1.55 : 1.0) *
       (p.boostTimer > 0 ? 1.28 : 1.0) *
       (p.y > 0.25 ? (p.isFlying ? 1.24 : 1.08) : 1.0) *
       (p.slowTimer > 0 ? 0.58 : 1.0) *
-      (this.ballOwner === p ? 0.92 : 1.0) *
-      (isAiming ? 0.35 : 1.0);
+      (isAiming ? 0.55 : 1.0);
 
     const mx = this.input.moveX;
     const mz = this.input.moveY;
@@ -1760,26 +1767,25 @@ export class MagiaSoccerEngine {
       targetVz = nz * baseSpeed * mult;
     }
 
-    p.vx = THREE.MathUtils.damp(p.vx, targetVx, 9.5, dt);
-    p.vz = THREE.MathUtils.damp(p.vz, targetVz, 9.5, dt);
+    p.vx = THREE.MathUtils.damp(p.vx, targetVx, 11, dt);
+    p.vz = THREE.MathUtils.damp(p.vz, targetVz, 11, dt);
   }
 
   private controlAiPlayer(p: PlayerEntity, dt: number): void {
     const diffSpeed =
       p.team === 'player'
-        ? 0.95
+        ? 0.96
         : this.config.difficulty === 'leggenda'
         ? 1.08
         : this.config.difficulty === 'incantatore'
-        ? 0.9
-        : 0.74;
-    const baseSpeed = (3.85 + p.def.stats.speed * 0.2) * diffSpeed;
+        ? 0.92
+        : 0.76;
+    const baseSpeed = (5.4 + p.def.stats.speed * 0.25) * diffSpeed;
     const mult =
       (p.dashTimer > 0 ? 1.48 : 1.0) *
       (p.boostTimer > 0 ? 1.25 : 1.0) *
       (p.y > 0.25 ? (p.isFlying ? 1.2 : 1.06) : 1.0) *
-      (p.slowTimer > 0 ? 0.58 : 1.0) *
-      (this.ballOwner === p ? 0.92 : 1.0);
+      (p.slowTimer > 0 ? 0.58 : 1.0);
 
     let targetX = p.homeX;
     let targetZ = p.homeZ;
@@ -2649,23 +2655,6 @@ export class MagiaSoccerEngine {
   }
 
   private startLoop(): void {
-    const afterDraw = (cb: () => void) => {
-      const gl = this.renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (this.disposed) return;
-        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-        if (state === gl.UNSIGNALED) {
-          this.frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          this.frameId = window.setTimeout(cb, 80);
-        }
-      };
-      this.frameId = window.setTimeout(poll, 5);
-    };
-
     const tick = () => {
       if (this.disposed) return;
       const rawDt = this.clock.getDelta();
@@ -2701,19 +2690,10 @@ export class MagiaSoccerEngine {
       }
 
       this.renderer.render(this.scene, this.camera);
-
-      if (this.isSoftwareGl) {
-        afterDraw(tick);
-      } else {
-        this.frameId = requestAnimationFrame(tick);
-      }
+      this.frameId = requestAnimationFrame(tick);
     };
 
-    if (this.isSoftwareGl) {
-      this.frameId = window.setTimeout(tick, 16);
-    } else {
-      this.frameId = requestAnimationFrame(tick);
-    }
+    this.frameId = requestAnimationFrame(tick);
   }
 
   private handleResize(): void {
