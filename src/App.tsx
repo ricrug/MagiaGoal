@@ -1,5 +1,5 @@
 import { Play } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { CustomizationPanel } from './components/CustomizationPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandscapeGuard } from './components/LandscapeGuard';
@@ -7,15 +7,36 @@ import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { MatchArenaView } from './components/MatchArenaView';
 import { MatchSetupPanel } from './components/MatchSetupPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { DEFAULT_CUSTOMIZATION, sanitizeTeamCustomization } from './data/gameData';
-import type { MatchRecord, MatchStats, TeamCustomization } from './types/game';
+import { TournamentChampionModal } from './components/TournamentChampionModal';
+import { TournamentPanel } from './components/TournamentPanel';
+import {
+  DEFAULT_CUSTOMIZATION,
+  getFactionDisplayName,
+  sanitizeTeamCustomization,
+} from './data/gameData';
+import {
+  advanceTournamentAfterMatch,
+  createTournament,
+  getOpponentForFixture,
+  getPlayerCurrentFixture,
+  ROUND_LABELS,
+  syncPlayerTeamInTournament,
+} from './data/tournamentData';
+import type {
+  MatchRecord,
+  MatchStats,
+  TeamCustomization,
+  TournamentMatchContext,
+  TournamentState,
+} from './types/game';
 import { computeMatchPoints } from './utils/scoring';
 import { enterFullscreen, exitFullscreen } from './utils/fullscreen';
 
-type ActiveTab = 'match' | 'customize' | 'scores';
+type ActiveTab = 'match' | 'tournament' | 'customize' | 'scores';
 
 const LOCAL_CONFIG_KEY = 'magia_goal_config_v1';
 const LOCAL_MATCHES_KEY = 'magia_goal_local_matches_v1';
+const LOCAL_TOURNAMENT_KEY = 'magia_goal_tournament_v1';
 
 function loadStoredConfig(): TeamCustomization {
   try {
@@ -39,14 +60,54 @@ function loadLocalMatches(): MatchRecord[] {
   }
 }
 
+function loadStoredTournament(config: TeamCustomization): TournamentState {
+  try {
+    const raw = localStorage.getItem(LOCAL_TOURNAMENT_KEY);
+    if (!raw) return createTournament(config, 0);
+    const parsed = JSON.parse(raw) as TournamentState;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Array.isArray(parsed.fixtures) &&
+      parsed.fixtures.length === 15 &&
+      parsed.teams
+    ) {
+      return syncPlayerTeamInTournament(parsed, config);
+    }
+    return createTournament(config, 0);
+  } catch {
+    return createTournament(config, 0);
+  }
+}
+
+function saveTournament(state: TournamentState): void {
+  try {
+    localStorage.setItem(LOCAL_TOURNAMENT_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota
+  }
+}
+
 function MagiaGoalApp() {
   const [mode, setMode] = useState<'menu' | 'playing'>('menu');
   const [activeTab, setActiveTab] = useState<ActiveTab>('match');
   const [config, setConfig] = useState<TeamCustomization>(() => loadStoredConfig());
   const [localMatches, setLocalMatches] = useState<MatchRecord[]>(() => loadLocalMatches());
+  const [tournament, setTournament] = useState<TournamentState>(() =>
+    loadStoredTournament(loadStoredConfig()),
+  );
+  const [activeTournamentMatch, setActiveTournamentMatch] =
+    useState<TournamentMatchContext | null>(null);
+  const [showChampionModal, setShowChampionModal] = useState(false);
+  const justWonTournamentRef = useRef(false);
 
   const updateConfig = useCallback((next: TeamCustomization) => {
     setConfig(next);
+    setTournament((prev) => {
+      const synced = syncPlayerTeamInTournament(prev, next);
+      saveTournament(synced);
+      return synced;
+    });
     try {
       localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(next));
     } catch {
@@ -54,14 +115,57 @@ function MagiaGoalApp() {
     }
   }, []);
 
-  const startMatch = useCallback(() => {
+  const startQuickMatch = useCallback(() => {
+    setActiveTournamentMatch(null);
+    justWonTournamentRef.current = false;
     void enterFullscreen();
     setMode('playing');
   }, []);
 
-  const exitMatch = useCallback(() => {
+  const startTournamentMatch = useCallback(() => {
+    const fixture = getPlayerCurrentFixture(tournament);
+    if (!fixture) return;
+    const opponent = getOpponentForFixture(tournament, fixture);
+    if (!opponent) return;
+
+    justWonTournamentRef.current = false;
+    setActiveTournamentMatch({
+      roundLabel: ROUND_LABELS[tournament.currentRound],
+      opponent,
+      stadiumId: fixture.stadiumId,
+      isKnockout: true,
+    });
+    void enterFullscreen();
+    setMode('playing');
+  }, [tournament]);
+
+  const handleResetTournament = useCallback(() => {
+    const fresh = createTournament(config, tournament.championshipsWon);
+    setTournament(fresh);
+    saveTournament(fresh);
+    setShowChampionModal(false);
+  }, [config, tournament.championshipsWon]);
+
+  const exitMatchToMenu = useCallback(() => {
     void exitFullscreen();
+    setActiveTournamentMatch(null);
     setMode('menu');
+    if (justWonTournamentRef.current) {
+      justWonTournamentRef.current = false;
+      setActiveTab('tournament');
+      setShowChampionModal(true);
+    }
+  }, []);
+
+  const continueToTournamentBracket = useCallback(() => {
+    void exitFullscreen();
+    setActiveTournamentMatch(null);
+    setActiveTab('tournament');
+    setMode('menu');
+    if (justWonTournamentRef.current) {
+      justWonTournamentRef.current = false;
+      setShowChampionModal(true);
+    }
   }, []);
 
   const handleMatchCompleted = (stats: MatchStats) => {
@@ -70,8 +174,10 @@ function MagiaGoalApp() {
       id: `local_${Date.now()}`,
       faction: config.faction,
       captainId: config.captainId,
-      opponentFaction: config.faction === 'fairies' ? 'witches' : 'fairies',
-      stadiumId: config.stadiumId,
+      opponentFaction:
+        activeTournamentMatch?.opponent.faction ??
+        (config.faction === 'fairies' ? 'witches' : 'fairies'),
+      stadiumId: activeTournamentMatch?.stadiumId ?? config.stadiumId,
       difficulty: config.difficulty,
       playerScore: stats.playerScore,
       aiScore: stats.aiScore,
@@ -88,6 +194,17 @@ function MagiaGoalApp() {
     } catch {
       // ignore storage quota
     }
+
+    if (activeTournamentMatch) {
+      setTournament((prev) => {
+        const advanced = advanceTournamentAfterMatch(prev, stats);
+        saveTournament(advanced);
+        if (advanced.status === 'won' && prev.status !== 'won') {
+          justWonTournamentRef.current = true;
+        }
+        return advanced;
+      });
+    }
   };
 
   const handleClearHistory = () => {
@@ -103,7 +220,9 @@ function MagiaGoalApp() {
     return (
       <MatchArenaView
         config={config}
-        onExitToMenu={exitMatch}
+        tournamentMatch={activeTournamentMatch}
+        onExitToMenu={exitMatchToMenu}
+        onContinueTournament={continueToTournamentBracket}
         onMatchCompleted={handleMatchCompleted}
       />
     );
@@ -113,7 +232,7 @@ function MagiaGoalApp() {
     <div className="min-h-screen bg-[#080914] text-slate-100">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080914]/95">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
           {/* Zone 1: Single text wordmark */}
           <button
             type="button"
@@ -124,10 +243,11 @@ function MagiaGoalApp() {
           </button>
 
           {/* Zone 2: Clean single-line navigation links */}
-          <nav className="flex items-center gap-5 text-sm font-medium sm:gap-7">
+          <nav className="flex items-center gap-4 text-sm font-medium sm:gap-7">
             {(
               [
                 { id: 'match', label: 'Partita' },
+                { id: 'tournament', label: 'Torneo' },
                 { id: 'customize', label: 'Personalizza' },
                 { id: 'scores', label: 'Punteggi' },
               ] as const
@@ -151,11 +271,15 @@ function MagiaGoalApp() {
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={startMatch}
+              onClick={
+                activeTab === 'tournament' && tournament.status === 'active'
+                  ? startTournamentMatch
+                  : startQuickMatch
+              }
               className="flex h-10 items-center gap-2 rounded-xl bg-pink-600 px-4 text-xs font-semibold text-white hover:bg-pink-500 whitespace-nowrap shrink-0"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Gioca Ora</span>
+              <span>{activeTab === 'tournament' ? 'Gioca Torneo' : 'Gioca Ora'}</span>
             </button>
           </div>
         </div>
@@ -166,7 +290,17 @@ function MagiaGoalApp() {
           <MatchSetupPanel
             config={config}
             onChange={updateConfig}
-            onStartMatch={startMatch}
+            onStartMatch={startQuickMatch}
+          />
+        )}
+
+        {activeTab === 'tournament' && (
+          <TournamentPanel
+            tournament={tournament}
+            config={config}
+            onPlayNextMatch={startTournamentMatch}
+            onResetTournament={handleResetTournament}
+            onOpenChampionCelebration={() => setShowChampionModal(true)}
           />
         )}
 
@@ -189,7 +323,7 @@ function MagiaGoalApp() {
           {activeTab !== 'match' && (
             <button
               type="button"
-              onClick={startMatch}
+              onClick={startQuickMatch}
               className="inline-flex items-center gap-1.5 font-semibold text-pink-400 hover:text-pink-300"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
@@ -198,6 +332,18 @@ function MagiaGoalApp() {
           )}
         </div>
       </footer>
+
+      {showChampionModal && (
+        <TournamentChampionModal
+          tournament={tournament}
+          championTeamName={getFactionDisplayName(config.faction, config.customFactionNames)}
+          kitPrimary={config.kitPrimary}
+          kitSecondary={config.kitSecondary}
+          onStartNewTournament={handleResetTournament}
+          onCloseToBracket={() => setShowChampionModal(false)}
+        />
+      )}
+
       <OfflineIndicator />
     </div>
   );

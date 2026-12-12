@@ -148,11 +148,7 @@ export function MobileControlsOverlay({
                 ? 'scale-105 border-sky-200 bg-gradient-to-br from-sky-500 to-fuchsia-500 text-white shadow-sky-400/40'
                 : 'border-sky-300/60 bg-[#0b0d1c]/88 text-sky-200'
             }`}
-            aria-label={
-              canFly
-                ? 'Tocca per saltare, tieni premuto per volare'
-                : 'Tocca per saltare'
-            }
+            aria-label="Tocca per saltare, tieni premuto per volare con le ali"
           >
             <svg
               className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
@@ -180,7 +176,7 @@ export function MobileControlsOverlay({
             </svg>
             <Feather className="h-5 w-5" />
             <span className="text-[10px] font-semibold tracking-tight">
-              {canFly && isFlying ? 'Volo' : 'Salta'}
+              {isFlying ? 'In Volo' : canFly ? 'Salta/Volo' : 'Salta'}
             </span>
           </button>
 

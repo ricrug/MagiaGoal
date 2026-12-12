@@ -1,4 +1,4 @@
-import { Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, X } from 'lucide-react';
+import { FastForward, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getFactionDisplayName, getStadiumDisplayName } from '../data/gameData';
 import { MagiaSoccerEngine } from '../engine/MagiaSoccerEngine';
@@ -6,12 +6,19 @@ import { soundEngine } from '../engine/soundEffects';
 import { enterFullscreen, exitFullscreen, isFullscreenActive } from '../utils/fullscreen';
 import { useIsPortrait } from '../hooks/useIsPortrait';
 import { computeMatchPoints } from '../utils/scoring';
-import type { LiveMatchHudState, MatchStats, TeamCustomization } from '../types/game';
+import type {
+  LiveMatchHudState,
+  MatchStats,
+  TeamCustomization,
+  TournamentMatchContext,
+} from '../types/game';
 import { MobileControlsOverlay } from './MobileControlsOverlay';
 
 interface MatchArenaViewProps {
   config: TeamCustomization;
+  tournamentMatch?: TournamentMatchContext | null;
   onExitToMenu: () => void;
+  onContinueTournament?: () => void;
   onMatchCompleted: (stats: MatchStats) => void | Promise<void>;
 }
 
@@ -26,7 +33,9 @@ function formatTimer(seconds: number): string {
 
 export function MatchArenaView({
   config,
+  tournamentMatch = null,
   onExitToMenu,
+  onContinueTournament,
   onMatchCompleted,
 }: MatchArenaViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -50,7 +59,7 @@ export function MatchArenaView({
     slideCooldownRatio: 0,
     isAimingShot: false,
     shootChargeRatio: 0,
-    canFly: config.faction === 'fairies',
+    canFly: true,
     isFlying: false,
     flightFuel: 100,
     bannerText: null,
@@ -60,12 +69,19 @@ export function MatchArenaView({
     radarBall: { x: 0, z: 0 },
     radarBonuses: [],
     radarHazard: null,
+    isReplay: false,
+    replayCameraLabel: null,
+    replaySpeedLabel: null,
+    specialGoalTitle: null,
+    specialGoalSubtitle: null,
+    isGoldenGoal: false,
   });
 
   const [finalStats, setFinalStats] = useState<MatchStats | null>(null);
   const isPortrait = useIsPortrait();
 
-  const stadiumName = getStadiumDisplayName(config.stadiumId, config.customStadiumNames);
+  const effectiveStadiumId = tournamentMatch?.stadiumId ?? config.stadiumId;
+  const stadiumName = getStadiumDisplayName(effectiveStadiumId, config.customStadiumNames);
 
   // Sync combined keyboard + touch joystick movement into engine
   const syncMovementToEngine = () => {
@@ -99,6 +115,7 @@ export function MatchArenaView({
         setFinalStats(stats);
         void onMatchCompleted(stats);
       },
+      tournamentMatch,
     );
     engineRef.current = engine;
 
@@ -106,7 +123,7 @@ export function MatchArenaView({
       engine.dispose();
       engineRef.current = null;
     };
-  }, [config, rematchNonce]);
+  }, [config, tournamentMatch, rematchNonce]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -119,6 +136,13 @@ export function MatchArenaView({
 
       const engine = engineRef.current;
       if (!engine) return;
+      if (engine.getIsReplay()) {
+        if (e.code === 'KeyR' || e.code === 'Enter' || e.code === 'Space') {
+          engine.skipReplay();
+        }
+        if (e.code === 'Escape') engine.togglePause();
+        return;
+      }
       if (e.code === 'KeyJ') engine.triggerPass();
       if ((e.code === 'Space' || e.code === 'KeyV') && !e.repeat) {
         engine.setFlyHeld(true);
@@ -215,10 +239,25 @@ export function MatchArenaView({
   };
 
   const playerLabel = getFactionDisplayName(config.faction, config.customFactionNames);
-  const aiLabel = getFactionDisplayName(
-    config.faction === 'fairies' ? 'witches' : 'fairies',
-    config.customFactionNames,
-  );
+  const aiLabel =
+    tournamentMatch?.opponent.shortName ??
+    getFactionDisplayName(
+      config.faction === 'fairies' ? 'witches' : 'fairies',
+      config.customFactionNames,
+    );
+  const aiFullLabel = tournamentMatch?.opponent.name ?? aiLabel;
+  const aiKitColor =
+    tournamentMatch?.opponent.kitPrimary ??
+    (config.faction === 'fairies' ? '#a855f7' : '#ec4899');
+
+  const handleContinueTournament = () => {
+    void exitFullscreen();
+    if (onContinueTournament) {
+      onContinueTournament();
+    } else {
+      onExitToMenu();
+    }
+  };
 
   return (
     <div
@@ -249,9 +288,7 @@ export function MatchArenaView({
             <span className="max-w-[76px] truncate text-slate-200 sm:max-w-none">{aiLabel}</span>
             <span
               className="inline-block h-2.5 w-2.5 rounded-sm"
-              style={{
-                backgroundColor: config.faction === 'fairies' ? '#a855f7' : '#ec4899',
-              }}
+              style={{ backgroundColor: aiKitColor }}
             />
           </div>
 
@@ -260,21 +297,30 @@ export function MatchArenaView({
           </span>
 
           <span className="font-mono-nums text-xs font-bold text-amber-300 sm:text-sm">
-            {formatTimer(hud.timeRemaining)}
+            {hud.isGoldenGoal ? 'GOLDEN GOAL' : formatTimer(hud.timeRemaining)}
           </span>
         </div>
 
         {/* Active character info + Utility Buttons */}
         <div className="pointer-events-auto flex items-center gap-2">
-          {hud.activeBonusLabel && (
+          {hud.activeBonusLabel && !hud.isReplay && (
             <div className="rounded-xl border border-amber-300/60 bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 shadow-lg">
               {hud.activeBonusLabel}
             </div>
           )}
 
           <div className="hidden items-center gap-2 rounded-xl border border-white/15 bg-[#0b0d1c]/88 px-3 py-2 text-xs text-slate-200 md:flex">
-            <span className="font-semibold text-white">{hud.activeCharacterName}</span>
-            <span className="text-slate-500">·</span>
+            {tournamentMatch ? (
+              <>
+                <span className="font-semibold text-amber-300">{tournamentMatch.roundLabel}</span>
+                <span className="text-slate-500">·</span>
+              </>
+            ) : (
+              <>
+                <span className="font-semibold text-white">{hud.activeCharacterName}</span>
+                <span className="text-slate-500">·</span>
+              </>
+            )}
             <span className="text-slate-300">{stadiumName}</span>
           </div>
 
@@ -299,7 +345,7 @@ export function MatchArenaView({
       </div>
 
       {/* Non-blocking Goal / Magic Callout Banner */}
-      {hud.bannerText && !hud.isPaused && !finalStats && (
+      {hud.bannerText && !hud.isPaused && !finalStats && !hud.isReplay && (
         <div className="pointer-events-none absolute inset-x-0 top-20 z-20 flex justify-center px-4">
           <div
             className={`rounded-xl border px-5 py-2 text-center font-display text-xl font-extrabold tracking-wide shadow-xl sm:text-2xl ${
@@ -312,13 +358,70 @@ export function MatchArenaView({
                 : 'border-white/25 bg-[#0b0d1c]/90 text-white'
             }`}
           >
-            {hud.bannerText}
+            <div>{hud.bannerText}</div>
+            {hud.specialGoalSubtitle &&
+              (hud.bannerTone === 'goal_player' || hud.bannerTone === 'goal_ai') && (
+                <p className="mt-0.5 font-sans text-xs font-semibold tracking-normal text-amber-200">
+                  {hud.specialGoalSubtitle}
+                </p>
+              )}
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Angle TV Broadcast Action Replay Overlay */}
+      {hud.isReplay && !hud.isPaused && !finalStats && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between">
+          {/* Subtle top letterbox strip + broadcast camera bug */}
+          <div className="bg-gradient-to-b from-[#060711]/90 via-[#060711]/55 to-transparent px-4 pt-16 pb-4 sm:px-6 sm:pt-20">
+            <div className="inline-flex items-center gap-2.5 rounded-lg border border-white/15 bg-[#0b0d1c]/92 px-3.5 py-1.5 text-xs font-bold tracking-wider text-white shadow-lg">
+              <span className="h-2.5 w-2.5 rounded-xs bg-red-500" aria-hidden="true" />
+              <span>REPLAY</span>
+              {hud.replayCameraLabel && (
+                <>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-sky-300">{hud.replayCameraLabel}</span>
+                </>
+              )}
+              {hud.replaySpeedLabel && (
+                <>
+                  <span className="text-slate-500">·</span>
+                  <span className="font-mono-nums text-amber-300">{hud.replaySpeedLabel}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom broadcast title bar + Skip Replay button */}
+          <div className="flex items-end justify-between gap-4 bg-gradient-to-t from-[#060711]/92 via-[#060711]/65 to-transparent px-4 pt-6 pb-4 sm:px-6 sm:pb-6">
+            <div>
+              {hud.specialGoalTitle && (
+                <p className="font-display text-lg font-extrabold tracking-wide text-white sm:text-2xl">
+                  {hud.specialGoalTitle}
+                </p>
+              )}
+              {hud.specialGoalSubtitle && (
+                <p className="text-xs font-medium text-amber-200 sm:text-sm">
+                  {hud.specialGoalSubtitle}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => engineRef.current?.skipReplay()}
+              className="pointer-events-auto flex h-11 items-center gap-2 rounded-xl border border-white/25 bg-[#0b0d1c]/92 px-4 text-xs font-semibold text-white shadow-lg hover:bg-slate-800 sm:text-sm"
+            >
+              <FastForward className="h-4 w-4 text-amber-300" />
+              <span>Salta Replay</span>
+              <span className="hidden text-slate-400 md:inline">(R)</span>
+            </button>
           </div>
         </div>
       )}
 
       {/* Touch Controls Overlay & Tactical Pitch Radar */}
-      {!hud.isPaused && !finalStats && (
+      {!hud.isPaused && !finalStats && !hud.isReplay && (
         <>
           <div className="pointer-events-none absolute bottom-4 left-1/2 z-20 hidden -translate-x-1/2 sm:block">
             <div className="relative h-16 w-28 overflow-hidden rounded-lg border border-white/25 bg-[#0b0d1c]/82 shadow-lg">
@@ -335,7 +438,7 @@ export function MatchArenaView({
                         ? rp.isActive
                           ? '#fde047'
                           : config.kitPrimary
-                        : '#a855f7',
+                        : aiKitColor,
                   }}
                   className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
                     rp.isActive ? 'ring-2 ring-white' : ''
@@ -459,9 +562,19 @@ export function MatchArenaView({
           <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#111328] p-6 shadow-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-xs font-medium text-pink-300">{stadiumName}</p>
+                <p className="text-xs font-medium text-pink-300">
+                  {tournamentMatch
+                    ? `${tournamentMatch.roundLabel} · ${stadiumName}`
+                    : stadiumName}
+                </p>
                 <h2 className="font-display text-2xl font-bold text-white">
-                  {finalStats.playerScore > finalStats.aiScore
+                  {tournamentMatch
+                    ? finalStats.playerScore > finalStats.aiScore
+                      ? tournamentMatch.roundLabel === 'Finale'
+                        ? 'Campioni del Torneo!'
+                        : 'Qualificazione!'
+                      : 'Eliminazione dal Torneo'
+                    : finalStats.playerScore > finalStats.aiScore
                     ? 'Vittoria!'
                     : finalStats.playerScore === finalStats.aiScore
                     ? 'Pareggio Spettacolare'
@@ -482,7 +595,7 @@ export function MatchArenaView({
               </div>
               <span className="text-sm font-semibold text-slate-500">VS</span>
               <div className="text-right">
-                <p className="text-xs text-slate-400">{aiLabel}</p>
+                <p className="text-xs text-slate-400">{aiFullLabel}</p>
                 <p className="font-mono-nums text-3xl font-bold text-slate-200">
                   {finalStats.aiScore}
                 </p>
@@ -517,18 +630,34 @@ export function MatchArenaView({
             </div>
 
             <p className="mt-3 text-center text-xs text-slate-400">
-              Risultato e punti salvati nello storico locale.
+              {tournamentMatch
+                ? 'Tabellone del torneo e storico aggiornati automaticamente.'
+                : 'Risultato e punti salvati nello storico locale.'}
             </p>
 
             <div className="mt-5 grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={handleRematch}
-                className="flex h-11 items-center justify-center gap-2 rounded-xl bg-pink-600 px-4 text-sm font-semibold text-white hover:bg-pink-500"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Rivincita
-              </button>
+              {tournamentMatch ? (
+                <button
+                  type="button"
+                  onClick={handleContinueTournament}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-sm font-bold text-slate-950 hover:bg-amber-400"
+                >
+                  <Trophy className="h-4 w-4" />
+                  {finalStats.playerScore > finalStats.aiScore &&
+                  tournamentMatch.roundLabel === 'Finale'
+                    ? 'Ritira la Coppa!'
+                    : 'Tabellone Torneo'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleRematch}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl bg-pink-600 px-4 text-sm font-semibold text-white hover:bg-pink-500"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Rivincita
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleExitToMenu}

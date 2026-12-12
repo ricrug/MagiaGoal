@@ -151,4 +151,56 @@ export interface LiveMatchHudState {
   radarBall: { x: number; z: number };
   radarBonuses: RadarBonus[];
   radarHazard: { x: number; z: number; color: string } | null;
+  isReplay: boolean;
+  replayCameraLabel: string | null;
+  replaySpeedLabel: string | null;
+  specialGoalTitle: string | null;
+  specialGoalSubtitle: string | null;
+  isGoldenGoal: boolean;
+}
+
+export interface TournamentTeam {
+  id: string;
+  name: string;
+  shortName: string;
+  faction: Faction;
+  kitPrimary: string;
+  kitSecondary: string;
+  wingStyle: WingStyle;
+  stadiumId: StadiumId;
+  rating: number;
+  isPlayer?: boolean;
+}
+
+export interface TournamentFixture {
+  id: string;
+  round: 0 | 1 | 2 | 3;
+  slot: number;
+  homeTeamId: string | null;
+  awayTeamId: string | null;
+  homeScore: number | null;
+  awayScore: number | null;
+  winnerId: string | null;
+  stadiumId: StadiumId;
+  decidedByGoldenGoal?: boolean;
+}
+
+export interface TournamentState {
+  id: string;
+  name: string;
+  teams: Record<string, TournamentTeam>;
+  fixtures: TournamentFixture[];
+  currentRound: 0 | 1 | 2 | 3;
+  status: 'active' | 'won' | 'eliminated';
+  playerGoals: number;
+  playerConceded: number;
+  playerMagicGoals: number;
+  championshipsWon: number;
+}
+
+export interface TournamentMatchContext {
+  roundLabel: string;
+  opponent: TournamentTeam;
+  stadiumId: StadiumId;
+  isKnockout: boolean;
 }

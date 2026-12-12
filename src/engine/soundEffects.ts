@@ -536,6 +536,61 @@ class ArcadeSoundEngine {
     chime.stop(now + 0.15);
   }
 
+  public playSave(isMiracle = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    // Firm goalkeeper glove impact thump
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(isMiracle ? 210 : 175, now);
+    thump.frequency.exponentialRampToValueAtTime(54, now + 0.12);
+    tGain.gain.setValueAtTime(isMiracle ? 0.28 : 0.22, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    thump.connect(tGain);
+    tGain.connect(this.compressor);
+    thump.start(now);
+    thump.stop(now + 0.15);
+
+    // Glove leather slap
+    const slap = ctx.createBufferSource();
+    slap.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = isMiracle ? 1750 : 1350;
+    filter.Q.value = 1.4;
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(isMiracle ? 0.16 : 0.11, now);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    slap.connect(filter);
+    filter.connect(sGain);
+    sGain.connect(this.compressor);
+    slap.start(now);
+    slap.stop(now + 0.08);
+
+    if (isMiracle) {
+      // Heroic metallic shimmer + crowd applause swell
+      const notes = [659.25, 987.77, 1318.51];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        const t0 = now + idx * 0.035;
+        osc.frequency.setValueAtTime(freq, t0);
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(0.075, t0 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.24);
+        osc.connect(g);
+        g.connect(this.compressor!);
+        osc.start(t0);
+        osc.stop(t0 + 0.26);
+      });
+      this.playCrowdSwell(0.048, 1.35);
+    }
+  }
+
   public playJump(): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.compressor) return;
@@ -680,6 +735,151 @@ class ArcadeSoundEngine {
       osc.start(t0);
       osc.stop(t0 + 0.14);
     });
+  }
+
+  public playConfettiPop(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    // Twin party cannon pops slightly staggered
+    for (const delay of [0, 0.085]) {
+      const t = now + delay;
+      const pop = ctx.createOscillator();
+      const pGain = ctx.createGain();
+      pop.type = 'sine';
+      pop.frequency.setValueAtTime(240, t);
+      pop.frequency.exponentialRampToValueAtTime(48, t + 0.09);
+      pGain.gain.setValueAtTime(0.22, t);
+      pGain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      pop.connect(pGain);
+      pGain.connect(this.compressor);
+      pop.start(t);
+      pop.stop(t + 0.12);
+
+      // Crisp paper burst crackle
+      const burst = ctx.createBufferSource();
+      burst.buffer = this.getNoiseBuffer(ctx);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.value = 1800;
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.14, t);
+      bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      burst.connect(filter);
+      filter.connect(bGain);
+      bGain.connect(this.compressor);
+      burst.start(t);
+      burst.stop(t + 0.24);
+    }
+  }
+
+  public playSpecialGoalFanfare(isPlayer: boolean, isSpecial: boolean): void {
+    this.playGoal(isPlayer);
+    this.playConfettiPop();
+    if (!isSpecial) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    // Radiant stadium brass & crystal sparkle flourish for special goals
+    const chord = isPlayer
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+      : [392.0, 466.16, 587.33, 783.99];
+    chord.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      const t0 = now + 0.08 + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.03, t0 + 0.45);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.085, t0 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.52);
+      osc.connect(gain);
+      gain.connect(this.compressor!);
+      osc.start(t0);
+      osc.stop(t0 + 0.55);
+    });
+    this.playCrowdSwell(isPlayer ? 0.085 : 0.045, 2.5);
+  }
+
+  public playReplayWhoosh(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(360, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.14);
+    filter.frequency.exponentialRampToValueAtTime(480, now + 0.34);
+    filter.Q.value = 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.compressor);
+    src.start(now);
+    src.stop(now + 0.38);
+
+    // Subtle broadcast chime accent
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(1174.66, now + 0.22);
+    oGain.gain.setValueAtTime(0.045, now + 0.04);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(oGain);
+    oGain.connect(this.compressor);
+    osc.start(now + 0.04);
+    osc.stop(now + 0.28);
+  }
+
+  public playChampionFanfare(): void {
+    this.playConfettiPop();
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    // Grand victory brass & celestial chime fanfare
+    const melody: Array<{ f: number; t: number; d: number }> = [
+      { f: 523.25, t: 0.0, d: 0.16 },
+      { f: 659.25, t: 0.14, d: 0.16 },
+      { f: 783.99, t: 0.28, d: 0.2 },
+      { f: 1046.5, t: 0.46, d: 0.42 },
+      { f: 783.99, t: 0.82, d: 0.18 },
+      { f: 1046.5, t: 1.0, d: 0.85 },
+    ];
+    for (const note of melody) {
+      const osc = ctx.createOscillator();
+      const sub = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      sub.type = 'sine';
+      const t0 = now + note.t;
+      osc.frequency.setValueAtTime(note.f, t0);
+      sub.frequency.setValueAtTime(note.f * 0.5, t0);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.11, t0 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + note.d);
+      osc.connect(gain);
+      sub.connect(gain);
+      gain.connect(this.compressor);
+      osc.start(t0);
+      sub.start(t0);
+      osc.stop(t0 + note.d + 0.04);
+      sub.stop(t0 + note.d + 0.04);
+    }
+    this.playCrowdSwell(0.095, 3.2);
   }
 }
 
