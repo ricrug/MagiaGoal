@@ -16,7 +16,7 @@ export type WingStyle = 'iridescent' | 'crystal' | 'shadow' | 'starlight';
 
 export type BallSkin = 'phoenix_orb' | 'frost_core' | 'solar_sphere' | 'star_prism';
 
-export type TeamSize = 3 | 6;
+export type TeamSize = 3 | 4 | 6;
 
 export type MagicPowerType =
   | 'phoenix_strike'

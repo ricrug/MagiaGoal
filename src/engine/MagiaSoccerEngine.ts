@@ -2076,7 +2076,7 @@ export class MagiaSoccerEngine {
   }
 
   private getFormationSlots(
-    teamSize: 3 | 6,
+    teamSize: 3 | 4 | 6,
     side: 'player' | 'ai',
   ): Array<{ x: number; z: number; role: PlayerEntity['role'] }> {
     const sign = side === 'player' ? -1 : 1;
@@ -2084,6 +2084,14 @@ export class MagiaSoccerEngine {
       return [
         { x: sign * 7.5, z: -3.2 * sign * -1, role: 'fwd' },
         { x: sign * 15.0, z: 3.6 * sign * -1, role: 'mid' },
+        { x: sign * (PITCH_HALF_W - 1.8), z: 0, role: 'gk' },
+      ];
+    }
+    if (teamSize === 4) {
+      return [
+        { x: sign * 6.0, z: -2.8 * sign * -1, role: 'fwd' },
+        { x: sign * 12.2, z: 5.0 * sign * -1, role: 'mid' },
+        { x: sign * 18.8, z: -3.6 * sign * -1, role: 'def' },
         { x: sign * (PITCH_HALF_W - 1.8), z: 0, role: 'gk' },
       ];
     }
@@ -2109,14 +2117,15 @@ export class MagiaSoccerEngine {
       (this.config.faction === 'fairies' ? '#38bdf8' : '#fde047');
     const aiRingTex = this.trackTex(createRingTexture(aiKitPrimary));
 
-    const teamSize = this.config.teamSize === 6 ? 6 : 3;
+    const teamSize: 3 | 4 | 6 =
+      this.config.teamSize === 6 ? 6 : this.config.teamSize === 4 ? 4 : 3;
     const ownRoster = this.config.faction === 'fairies' ? FAIRIES_ROSTER : WITCHES_ROSTER;
     const oppFaction =
       this.tournamentMatch?.opponent.faction ??
       (this.config.faction === 'fairies' ? 'witches' : 'fairies');
     const oppRoster = oppFaction === 'fairies' ? FAIRIES_ROSTER : WITCHES_ROSTER;
 
-    // Build player squad of size 3 or 6
+    // Build player squad of size 3, 4, or 6
     const playerChars: CharacterDef[] = [];
     for (const id of this.config.squadIds) {
       const found = getCharacterById(id);
@@ -2133,7 +2142,7 @@ export class MagiaSoccerEngine {
     const finalPlayerChars = playerChars.slice(0, teamSize);
     const playerSlots = this.getFormationSlots(teamSize, 'player');
 
-    const squadNumbers = [10, 7, 1, 9, 4, 11];
+    const squadNumbers = [10, 7, 9, 4, 11, 8];
     finalPlayerChars.forEach((def, idx) => {
       const slot = playerSlots[idx];
       const jerseyNumber = slot.role === 'gk' ? 1 : (squadNumbers[idx] ?? idx + 1);

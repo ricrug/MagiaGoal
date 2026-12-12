@@ -14,6 +14,7 @@ import type {
   StadiumDef,
   StadiumId,
   TeamCustomization,
+  TeamSize,
   WingStyle,
 } from '../types/game';
 
@@ -468,7 +469,7 @@ const VALID_STADIUM_IDS: StadiumId[] = [
 ];
 
 export function sanitizeTeamCustomization(raw: Partial<TeamCustomization>): TeamCustomization {
-  const teamSize = raw.teamSize === 6 ? 6 : 3;
+  const teamSize: TeamSize = raw.teamSize === 6 ? 6 : raw.teamSize === 4 ? 4 : 3;
   const faction: Faction = raw.faction === 'witches' ? 'witches' : 'fairies';
   const roster = faction === 'witches' ? WITCHES_ROSTER : FAIRIES_ROSTER;
 

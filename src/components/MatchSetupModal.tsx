@@ -24,7 +24,13 @@ import {
   getStadiumDisplayName,
 } from '../data/gameData';
 import { ROUND_LABELS } from '../data/tournamentData';
-import type { Faction, StadiumId, TeamCustomization, TournamentState } from '../types/game';
+import type {
+  Faction,
+  StadiumId,
+  TeamCustomization,
+  TeamSize,
+  TournamentState,
+} from '../types/game';
 import { CharacterSpriteCanvas } from './CharacterSpriteCanvas';
 
 export type SetupModalStep = 'mode' | 'rules' | 'team' | 'stadium';
@@ -115,29 +121,23 @@ export function MatchSetupModal({
     if (faction === config.faction) return;
     setEditingCharId(null);
     if (faction === 'fairies') {
-      const ids =
-        config.teamSize === 6
-          ? FAIRIES_ROSTER.map((c) => c.id)
-          : ['bluma', 'estelle', 'alya'];
+      const defaultOrder = ['bluma', 'estelle', 'alya', 'fiora', 'musia', 'tekna'];
       onChangeConfig({
         ...config,
         faction: 'fairies',
         captainId: 'bluma',
-        squadIds: ids,
+        squadIds: defaultOrder.slice(0, config.teamSize),
         kitPrimary: '#ec4899',
         kitSecondary: '#fde047',
         wingStyle: 'iridescent',
       });
     } else {
-      const ids =
-        config.teamSize === 6
-          ? WITCHES_ROSTER.map((c) => c.id)
-          : ['ixia', 'darcia', 'stormia'];
+      const defaultOrder = ['ixia', 'darcia', 'stormia', 'selenia', 'diaspra', 'kalyra'];
       onChangeConfig({
         ...config,
         faction: 'witches',
         captainId: 'ixia',
-        squadIds: ids,
+        squadIds: defaultOrder.slice(0, config.teamSize),
         kitPrimary: '#7e22ce',
         kitSecondary: '#38bdf8',
         wingStyle: 'shadow',
@@ -145,45 +145,37 @@ export function MatchSetupModal({
     }
   };
 
-  const handleTeamSizeChange = (nextSize: 3 | 6) => {
+  const handleTeamSizeChange = (nextSize: TeamSize) => {
     if (nextSize === config.teamSize) return;
-    if (nextSize === 6) {
-      const ordered = [
-        config.captainId,
-        ...roster.filter((c) => c.id !== config.captainId).map((c) => c.id),
-      ].slice(0, 6);
-      onChangeConfig({ ...config, teamSize: 6, squadIds: ordered });
-    } else {
-      const three = [
-        config.captainId,
-        ...roster.filter((c) => c.id !== config.captainId).slice(0, 2).map((c) => c.id),
-      ];
-      onChangeConfig({ ...config, teamSize: 3, squadIds: three });
+    const kept = [
+      config.captainId,
+      ...config.squadIds.filter((id) => id !== config.captainId),
+    ];
+    for (const member of roster) {
+      if (kept.length >= nextSize) break;
+      if (!kept.includes(member.id)) kept.push(member.id);
     }
+    onChangeConfig({ ...config, teamSize: nextSize, squadIds: kept.slice(0, nextSize) });
   };
 
   const handleSelectCharacter = (charId: string) => {
-    if (config.teamSize === 6) {
-      const nextSquad = [
-        charId,
-        ...roster.filter((c) => c.id !== charId).map((c) => c.id),
-      ].slice(0, 6);
-      onChangeConfig({ ...config, captainId: charId, squadIds: nextSquad });
-      return;
-    }
-    const remaining = config.squadIds.filter((id) => id !== charId);
     const nextSquad = [
       charId,
-      remaining[0] ?? roster.find((c) => c.id !== charId)?.id ?? charId,
-      remaining[1] ??
-        roster.find((c) => c.id !== charId && c.id !== remaining[0])?.id ??
-        charId,
+      ...config.squadIds.filter((id) => id !== charId),
     ];
-    onChangeConfig({ ...config, captainId: charId, squadIds: nextSquad });
+    for (const member of roster) {
+      if (nextSquad.length >= config.teamSize) break;
+      if (!nextSquad.includes(member.id)) nextSquad.push(member.id);
+    }
+    onChangeConfig({
+      ...config,
+      captainId: charId,
+      squadIds: nextSquad.slice(0, config.teamSize),
+    });
   };
 
   const handleToggleTeammate = (charId: string) => {
-    if (charId === config.captainId || config.teamSize === 6) return;
+    if (charId === config.captainId || config.teamSize >= 6) return;
     if (config.squadIds.includes(charId)) {
       const fallback = roster.find((c) => !config.squadIds.includes(c.id));
       if (!fallback) return;
@@ -192,13 +184,11 @@ export function MatchSetupModal({
         squadIds: config.squadIds.map((id) => (id === charId ? fallback.id : id)),
       });
     } else {
+      const nonCaptains = config.squadIds.filter((id) => id !== config.captainId);
+      const nextNonCaptains = [charId, ...nonCaptains].slice(0, config.teamSize - 1);
       onChangeConfig({
         ...config,
-        squadIds: [
-          config.captainId,
-          charId,
-          config.squadIds[1] === config.captainId ? config.squadIds[2] : config.squadIds[1],
-        ],
+        squadIds: [config.captainId, ...nextNonCaptains],
       });
     }
   };
@@ -471,23 +461,27 @@ export function MatchSetupModal({
                   <p className="font-display text-xs font-bold text-white sm:text-sm">
                     Formato Squadra
                   </p>
-                  <div className="mt-2 grid flex-1 grid-rows-2 gap-2">
-                    {([3, 6] as const).map((sz) => (
+                  <div className="mt-2 grid flex-1 grid-rows-3 gap-1.5 sm:gap-2">
+                    {([3, 4, 6] as const).map((sz) => (
                       <button
                         key={sz}
                         type="button"
                         onClick={() => handleTeamSizeChange(sz)}
-                        className={`flex flex-col items-center justify-center rounded-xl border px-2 text-center transition-colors ${
+                        className={`flex items-center justify-between rounded-xl border px-2.5 text-left transition-colors sm:px-3 ${
                           config.teamSize === sz
                             ? 'border-cyan-400 bg-cyan-500/18 text-white'
                             : 'border-white/10 bg-[#080914] text-slate-300 hover:border-white/25'
                         }`}
                       >
-                        <span className="font-display text-base font-extrabold sm:text-lg">
+                        <span className="font-display text-sm font-extrabold whitespace-nowrap sm:text-base">
                           {sz} vs {sz}
                         </span>
-                        <span className="text-[10px] text-slate-400 sm:text-[11px]">
-                          {sz === 3 ? 'Ritmo veloce arcade' : 'Formazione completa'}
+                        <span className="truncate text-[10px] text-slate-400 sm:text-[11px]">
+                          {sz === 3
+                            ? 'Arcade veloce'
+                            : sz === 4
+                            ? 'Tattico bilanciato'
+                            : 'Formazione completa'}
                         </span>
                       </button>
                     ))}
@@ -685,7 +679,7 @@ export function MatchSetupModal({
                       </div>
 
                       <div className="mt-1 flex items-center justify-end gap-1 border-t border-white/8 pt-1">
-                        {!isCaptain && config.teamSize === 3 && (
+                        {!isCaptain && config.teamSize < 6 && (
                           <button
                             type="button"
                             onClick={() => handleToggleTeammate(char.id)}
