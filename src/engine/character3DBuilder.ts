@@ -1132,8 +1132,9 @@ export function buildHyperRealisticCharacter(
   const shortsTex = trackTex(createShortsTexture(kitPrimary, kitSecondary, lowPowerMode));
   const sockTex = trackTex(createSockTexture(kitPrimary, kitSecondary, lowPowerMode));
   const bootTex = trackTex(createBootTexture(kitPrimary, kitSecondary, lowPowerMode));
+  const hasWings = char.faction !== 'witches';
   const hairTex = trackTex(createHairTexture(char.hairColor, lowPowerMode));
-  const wingTex = trackTex(createWingTexture(char, wingStyle, lowPowerMode));
+  const wingTex = hasWings ? trackTex(createWingTexture(char, wingStyle, lowPowerMode)) : null;
 
   const skinMat = trackMat(
     lowPowerMode
@@ -1304,33 +1305,36 @@ export function buildHyperRealisticCharacter(
         }),
   );
 
-  const wingMat = trackMat(
-    lowPowerMode
-      ? new THREE.MeshStandardMaterial({
-          map: wingTex,
-          color: '#ffffff',
-          emissive: char.wingColor,
-          emissiveIntensity: 0.34,
-          roughness: 0.22,
-          metalness: 0.08,
-          transparent: true,
-          opacity: 0.86,
-          side: THREE.DoubleSide,
-        })
-      : new THREE.MeshPhysicalMaterial({
-          map: wingTex,
-          color: '#ffffff',
-          emissive: char.wingColor,
-          emissiveIntensity: 0.28,
-          roughness: 0.14,
-          metalness: 0.05,
-          iridescence: 1.0,
-          clearcoat: 1.0,
-          transparent: true,
-          opacity: 0.86,
-          side: THREE.DoubleSide,
-        }),
-  );
+  const wingMat =
+    hasWings && wingTex
+      ? trackMat(
+          lowPowerMode
+            ? new THREE.MeshStandardMaterial({
+                map: wingTex,
+                color: '#ffffff',
+                emissive: char.wingColor,
+                emissiveIntensity: 0.34,
+                roughness: 0.22,
+                metalness: 0.08,
+                transparent: true,
+                opacity: 0.86,
+                side: THREE.DoubleSide,
+              })
+            : new THREE.MeshPhysicalMaterial({
+                map: wingTex,
+                color: '#ffffff',
+                emissive: char.wingColor,
+                emissiveIntensity: 0.28,
+                roughness: 0.14,
+                metalness: 0.05,
+                iridescence: 1.0,
+                clearcoat: 1.0,
+                transparent: true,
+                opacity: 0.86,
+                side: THREE.DoubleSide,
+              }),
+        )
+      : null;
 
   // 1. Articulated Pelvis (Hip counter-twist, lateral drop & shorts + belt)
   const pelvis = new THREE.Group();
@@ -1500,24 +1504,27 @@ export function buildHyperRealisticCharacter(
   pelvis.add(leftLeg.hip);
   pelvis.add(rightLeg.hip);
 
-  // 6. Shared Iridescent 3D Wings attached to Upper Chest
-  const useShadowWing =
-    wingStyle === 'shadow' || (char.faction === 'witches' && wingStyle === 'crystal');
-  const wingGeo = useShadowWing ? g.wingShadow : g.wingFairy;
-
+  // 6. Shared Iridescent 3D Wings attached to Upper Chest (fairies only; witches levitate without wings)
   const wingL = new THREE.Group();
   wingL.position.set(-0.08, 0.17, -0.155);
-  const wingLMesh = new THREE.Mesh(wingGeo, wingMat);
-  wingLMesh.scale.set(-1, 1, 1);
-  wingLMesh.rotation.y = 0.35;
-  wingL.add(wingLMesh);
-  chest.add(wingL);
+  wingL.visible = hasWings;
 
   const wingR = new THREE.Group();
   wingR.position.set(0.08, 0.17, -0.155);
-  const wingRMesh = new THREE.Mesh(wingGeo, wingMat);
-  wingRMesh.rotation.y = -0.35;
-  wingR.add(wingRMesh);
+  wingR.visible = hasWings;
+
+  if (hasWings && wingMat) {
+    const wingGeo = wingStyle === 'shadow' ? g.wingShadow : g.wingFairy;
+    const wingLMesh = new THREE.Mesh(wingGeo, wingMat);
+    wingLMesh.scale.set(-1, 1, 1);
+    wingLMesh.rotation.y = 0.35;
+    wingL.add(wingLMesh);
+
+    const wingRMesh = new THREE.Mesh(wingGeo, wingMat);
+    wingRMesh.rotation.y = -0.35;
+    wingR.add(wingRMesh);
+  }
+  chest.add(wingL);
   chest.add(wingR);
 
   // 7. Ground Contact Shadow + Active Ring + Magic Aura Shell

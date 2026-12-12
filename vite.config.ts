@@ -8,7 +8,11 @@ import {VitePWA} from 'vite-plugin-pwa';
 export default defineConfig(() => {
   const repoName = process.env.GITHUB_REPOSITORY_NAME || 'MagiaGoal';
   const base = process.env.GITHUB_PAGES === 'true' ? `/${repoName}/` : '/';
-  const buildVersion = process.env.APP_BUILD_VERSION || String(Date.now());
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'),
+  ) as {version?: string};
+  const appVersion = pkg.version || '1.1.0';
+  const buildVersion = process.env.APP_BUILD_VERSION || `${appVersion}-${Date.now()}`;
   return {
     base,
     define: {
@@ -113,7 +117,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir)) {
             fs.writeFileSync(
               path.resolve(distDir, 'version.json'),
-              JSON.stringify({version: buildVersion, builtAt: new Date().toISOString()}),
+              JSON.stringify({
+                version: buildVersion,
+                appVersion,
+                builtAt: new Date().toISOString(),
+              }),
               'utf-8',
             );
           }

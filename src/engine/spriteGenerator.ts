@@ -253,8 +253,10 @@ export function drawCharacterFrame(
   const headY = baseBottom - 144 + bounceY;
   const torsoY = baseBottom - 104 + bounceY;
 
-  // Wings behind torso
-  drawWings(ctx, cx, torsoY + 6, char.wingColor, wingStyle, char.faction, flapScale, frameIdx);
+  // Wings behind torso (fairies only; witches levitate without wings)
+  if (char.faction !== 'witches') {
+    drawWings(ctx, cx, torsoY + 6, char.wingColor, wingStyle, char.faction, flapScale, frameIdx);
+  }
 
   // Back hair behind head & body
   drawBackHair(ctx, cx, headY, char, bounceY);
