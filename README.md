@@ -89,7 +89,6 @@ Dalla schermata di preparazione partita e dalla sezione **Personalizza** è poss
 - **Capacitor 7** (`@capacitor/core`, `@capacitor/android`, `@capacitor/cli`): impacchettamento dell'app web in progetto Android nativo sotto package ID `com.ricrug.MagiaGoal` (Java 21 + Gradle).
 - **GitHub Actions**:
   - `.github/workflows/deploy-gh-pages.yml`: build della PWA con `GITHUB_PAGES=true` e pubblicazione automatica su **GitHub Pages**.
-  - `.github/workflows/release-android-apk.yml`: build web + `npx cap sync android`, compilazione Gradle (`assembleDebug` e `assembleRelease`) e pubblicazione automatica della **GitHub Release** con i file `.apk`.
 
 ---
 
