@@ -1,19 +1,28 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CharacterDef, WingStyle } from '../types/game';
 
 export interface Character3DRig {
   root: THREE.Group;
   bodyPivot: THREE.Group;
+  pelvis: THREE.Group;
   torso: THREE.Group;
+  chest: THREE.Group;
+  neck: THREE.Group;
   headGroup: THREE.Group;
+  hairSwing: THREE.Group;
   armL: THREE.Group;
   armR: THREE.Group;
   elbowL: THREE.Group;
   elbowR: THREE.Group;
+  wristL: THREE.Group;
+  wristR: THREE.Group;
   legL: THREE.Group;
   legR: THREE.Group;
   kneeL: THREE.Group;
   kneeR: THREE.Group;
+  ankleL: THREE.Group;
+  ankleR: THREE.Group;
   wingL: THREE.Group;
   wingR: THREE.Group;
   ringMesh: THREE.Mesh;
@@ -27,31 +36,32 @@ export interface SharedCharacterAssets {
   geometries: {
     hip: THREE.BufferGeometry;
     belt: THREE.BufferGeometry;
-    torso: THREE.BufferGeometry;
+    lowerTorso: THREE.BufferGeometry;
+    upperChest: THREE.BufferGeometry;
     collar: THREE.BufferGeometry;
     emblem: THREE.BufferGeometry;
     neck: THREE.BufferGeometry;
     head: THREE.BufferGeometry;
-    ear: THREE.BufferGeometry;
-    hairCap: THREE.BufferGeometry;
-    frontBang: THREE.BufferGeometry;
+    earsPair: THREE.BufferGeometry;
+    hairCapWithBangs: THREE.BufferGeometry;
     tiara: THREE.BufferGeometry;
     sleeve: THREE.BufferGeometry;
-    upperArm: THREE.BufferGeometry;
-    elbowJoint: THREE.BufferGeometry;
+    upperArmWithElbow: THREE.BufferGeometry;
     forearm: THREE.BufferGeometry;
-    wrist: THREE.BufferGeometry;
-    hand: THREE.BufferGeometry;
-    thigh: THREE.BufferGeometry;
-    kneeJoint: THREE.BufferGeometry;
+    wristBand: THREE.BufferGeometry;
+    handL: THREE.BufferGeometry;
+    handR: THREE.BufferGeometry;
+    thighWithKnee: THREE.BufferGeometry;
     calfSock: THREE.BufferGeometry;
-    bootUpper: THREE.BufferGeometry;
-    bootSole: THREE.BufferGeometry;
+    ankleJoint: THREE.BufferGeometry;
+    cleat: THREE.BufferGeometry;
     shadow: THREE.BufferGeometry;
     ring: THREE.BufferGeometry;
     aura: THREE.BufferGeometry;
+    hairStyles: Record<CharacterDef['hairStyle'], THREE.BufferGeometry>;
+    wingFairy: THREE.BufferGeometry;
+    wingShadow: THREE.BufferGeometry;
   };
-  soleMat: THREE.Material;
   dispose: () => void;
 }
 
@@ -72,6 +82,161 @@ function mixHex(hexA: string, hexB: string, t: number): string {
   const b = new THREE.Color(hexB);
   a.lerp(b, t);
   return `rgb(${clampByte(a.r * 255)},${clampByte(a.g * 255)},${clampByte(a.b * 255)})`;
+}
+
+/**
+ * Safely merges multiple static sibling BufferGeometries (matching material)
+ * into a single draw call while keeping clean normals and UVs.
+ */
+function mergeStaticParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized: THREE.BufferGeometry[] = [];
+  for (const part of parts) {
+    const g = part.index ? part.toNonIndexed() : part.clone();
+    if (!g.getAttribute('normal')) {
+      g.computeVertexNormals();
+    }
+    if (!g.getAttribute('uv')) {
+      const count = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    // Keep only standard position/normal/uv attributes so mergeGeometries never rejects mismatches
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'normal' && key !== 'uv') {
+        g.deleteAttribute(key);
+      }
+    }
+    normalized.push(g);
+  }
+  const merged = mergeGeometries(normalized, false);
+  for (const g of normalized) g.dispose();
+  if (!merged) {
+    throw new Error('Failed to merge static character geometry parts');
+  }
+  return merged;
+}
+
+/**
+ * Remaps the V texture coordinate of a LatheGeometry so split lower/upper torso
+ * sections share one seamless jersey texture with zero visual seam when bending.
+ */
+function remapGeometryUVY(geo: THREE.BufferGeometry, vMin: number, vMax: number): void {
+  const uv = geo.getAttribute('uv');
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) {
+    const v = uv.getY(i);
+    uv.setY(i, vMin + v * (vMax - vMin));
+  }
+  uv.needsUpdate = true;
+}
+
+function buildWingGeometry(isShadowShape: boolean, lowPower: boolean): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  if (isShadowShape) {
+    shape.moveTo(0, 0);
+    shape.bezierCurveTo(0.28, 0.34, 0.72, 0.48, 0.85, 0.25);
+    shape.bezierCurveTo(0.65, 0.05, 0.78, -0.15, 0.56, -0.34);
+    shape.bezierCurveTo(0.32, -0.22, 0.14, -0.18, 0, -0.12);
+    shape.closePath();
+  } else {
+    shape.moveTo(0, 0.04);
+    shape.bezierCurveTo(0.22, 0.44, 0.76, 0.54, 0.82, 0.12);
+    shape.bezierCurveTo(0.84, -0.08, 0.5, -0.16, 0.66, -0.34);
+    shape.bezierCurveTo(0.45, -0.48, 0.16, -0.3, 0, -0.1);
+    shape.closePath();
+  }
+
+  return new THREE.ExtrudeGeometry(shape, {
+    depth: 0.018,
+    curveSegments: lowPower ? 5 : 8,
+    bevelEnabled: !lowPower,
+    bevelThickness: 0.007,
+    bevelSize: 0.007,
+    bevelSegments: 1,
+  });
+}
+
+function buildSharedHairStyles(lowPower: boolean): Record<CharacterDef['hairStyle'], THREE.BufferGeometry> {
+  // All hair styles pivot around hairSwing origin at (0, 0.31, -0.13) on headGroup
+  // 1. Long wave
+  const waveCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.03, -0.01),
+    new THREE.Vector3(0, -0.19, -0.09),
+    new THREE.Vector3(0, -0.5, -0.05),
+  ]);
+  const longWave = new THREE.TubeGeometry(
+    waveCurve,
+    lowPower ? 7 : 10,
+    0.135,
+    lowPower ? 7 : 9,
+    false,
+  );
+  longWave.scale(1.24, 1, 0.64);
+
+  // 2. Twin tail (merged left + right into 1 draw call)
+  const twinParts: THREE.BufferGeometry[] = [];
+  for (const dir of [-1, 1]) {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(dir * 0.16, 0.05, 0.07),
+      new THREE.Vector3(dir * 0.29, -0.07, 0.01),
+      new THREE.Vector3(dir * 0.25, -0.38, -0.02),
+    ]);
+    twinParts.push(
+      new THREE.TubeGeometry(curve, lowPower ? 6 : 9, 0.066, lowPower ? 6 : 8, false),
+    );
+  }
+  const twinTail = mergeStaticParts(twinParts);
+  twinParts.forEach((p) => p.dispose());
+
+  // 3. Spiky (merged 6 spikes into 1 draw call)
+  const spikeParts: THREE.BufferGeometry[] = [];
+  for (let s = 0; s < 6; s++) {
+    const ang = (s / 6) * Math.PI - Math.PI / 2;
+    const sp = new THREE.ConeGeometry(0.078, 0.25, 6);
+    sp.rotateX(-0.35);
+    sp.rotateZ(-ang * 0.85);
+    sp.translate(Math.sin(ang) * 0.21, -0.01 + (s % 2) * 0.075, 0.01);
+    spikeParts.push(sp);
+  }
+  const spiky = mergeStaticParts(spikeParts);
+  spikeParts.forEach((p) => p.dispose());
+
+  // 4. Braids (merged 8 spheres into 1 draw call)
+  const braidParts: THREE.BufferGeometry[] = [];
+  for (const dir of [-1, 1]) {
+    for (let seg = 0; seg < 4; seg++) {
+      const bead = new THREE.SphereGeometry(0.054 - seg * 0.008, 7, 7);
+      bead.translate(dir * (0.17 + seg * 0.02), -0.13 - seg * 0.088, 0.04);
+      braidParts.push(bead);
+    }
+  }
+  const braids = mergeStaticParts(braidParts);
+  braidParts.forEach((p) => p.dispose());
+
+  // 5. Crown bun
+  const crownBun = new THREE.SphereGeometry(0.11, 10, 9);
+  crownBun.translate(0, 0.16, 0.09);
+
+  // 6. Sleek bob
+  const sleekBob = new THREE.CylinderGeometry(
+    0.208,
+    0.218,
+    0.22,
+    lowPower ? 10 : 14,
+    1,
+    false,
+    Math.PI * 0.4,
+    Math.PI * 1.2,
+  );
+  sleekBob.translate(0, -0.09, 0.11);
+
+  return {
+    long_wave: longWave,
+    twin_tail: twinTail,
+    spiky,
+    braids,
+    crown_bun: crownBun,
+    bob: sleekBob,
+  };
 }
 
 export function createSharedCharacterAssets(
@@ -120,71 +285,109 @@ export function createSharedCharacterAssets(
   hairBump.anisotropy = Math.min(4, maxAnisotropy);
   hairBump.needsUpdate = true;
 
-  // 3. Shared sculpted anatomical geometries (built once, reused by all 6-12 players)
-  const latheSegs = lowPowerMode ? 12 : 18;
-  const limbSegs = lowPowerMode ? 10 : 14;
-  const sphereW = lowPowerMode ? 16 : 24;
-  const sphereH = lowPowerMode ? 12 : 20;
+  // 3. Balanced segment budgets for high articulation + 60fps fluidity
+  const latheSegs = lowPowerMode ? 10 : 14;
+  const limbSegs = lowPowerMode ? 8 : 11;
+  const sphereW = lowPowerMode ? 14 : 20;
+  const sphereH = lowPowerMode ? 10 : 16;
 
-  // Contoured athletic shorts / pelvis
+  // Contoured athletic shorts / pelvis (pivoted at pelvis origin y = 0.72)
   const hip = new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.01, -0.04),
-      new THREE.Vector2(0.245, -0.03),
-      new THREE.Vector2(0.235, 0.05),
-      new THREE.Vector2(0.205, 0.14),
-      new THREE.Vector2(0.162, 0.22),
-      new THREE.Vector2(0.148, 0.24),
+      new THREE.Vector2(0.01, -0.05),
+      new THREE.Vector2(0.242, -0.03),
+      new THREE.Vector2(0.232, 0.05),
+      new THREE.Vector2(0.204, 0.14),
+      new THREE.Vector2(0.16, 0.215),
+      new THREE.Vector2(0.146, 0.24),
     ],
     latheSegs,
   );
 
-  const belt = new THREE.TorusGeometry(0.168, 0.022, lowPowerMode ? 6 : 8, lowPowerMode ? 14 : 20);
+  const belt = new THREE.TorusGeometry(0.164, 0.021, 6, lowPowerMode ? 12 : 16);
 
-  // Anatomically contoured athletic torso (narrow waist -> sculpted ribcage/chest -> broad shoulder bevel -> neckline)
-  const torso = new THREE.LatheGeometry(
+  // Two-segment articulated spine: lower waist (lumbar) + upper chest (thoracic)
+  // Overlapping rounded waist ball prevents any gap during forward leans or twisting kicks
+  const lowerTorso = new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.148, 0.0),
-      new THREE.Vector2(0.162, 0.09),
-      new THREE.Vector2(0.192, 0.22),
-      new THREE.Vector2(0.214, 0.34),
-      new THREE.Vector2(0.218, 0.43),
-      new THREE.Vector2(0.165, 0.49),
-      new THREE.Vector2(0.095, 0.525),
-      new THREE.Vector2(0.068, 0.545),
+      new THREE.Vector2(0.135, -0.02),
+      new THREE.Vector2(0.15, 0.03),
+      new THREE.Vector2(0.162, 0.1),
+      new THREE.Vector2(0.184, 0.19),
+      new THREE.Vector2(0.172, 0.235),
+      new THREE.Vector2(0.04, 0.245),
     ],
     latheSegs,
   );
+  remapGeometryUVY(lowerTorso, 0.0, 0.42);
 
-  // Athletic jersey neckline collar
-  const collar = new THREE.TorusGeometry(0.088, 0.016, 6, lowPowerMode ? 12 : 18);
+  const upperChest = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.04, -0.035),
+      new THREE.Vector2(0.172, -0.015),
+      new THREE.Vector2(0.194, 0.04),
+      new THREE.Vector2(0.214, 0.15),
+      new THREE.Vector2(0.218, 0.235),
+      new THREE.Vector2(0.166, 0.295),
+      new THREE.Vector2(0.095, 0.33),
+      new THREE.Vector2(0.068, 0.35),
+    ],
+    latheSegs,
+  );
+  remapGeometryUVY(upperChest, 0.35, 1.0);
 
-  const emblem = new THREE.OctahedronGeometry(0.052, 0);
+  const collar = new THREE.TorusGeometry(0.088, 0.015, 6, lowPowerMode ? 10 : 14);
+  const emblem = new THREE.OctahedronGeometry(0.05, 0);
 
-  // Tapered anatomical neck with subtle trapezius flare
-  const neck = new THREE.CylinderGeometry(0.056, 0.074, 0.15, lowPowerMode ? 8 : 12);
+  // Tapered anatomical neck (pivoted at base of neck on upperChest)
+  const neck = new THREE.CylinderGeometry(0.054, 0.072, 0.145, lowPowerMode ? 8 : 10);
 
   // Sculpted head sphere
-  const head = new THREE.SphereGeometry(0.198, sphereW, sphereH);
+  const head = new THREE.SphereGeometry(0.196, sphereW, sphereH);
 
-  // Subtle sculpted ears
-  const ear = new THREE.SphereGeometry(0.032, 8, 8);
+  // Merged left + right ears (1 draw call instead of 2)
+  const earL = new THREE.SphereGeometry(0.031, 6, 6);
+  earL.scale(0.55, 1.25, 0.85);
+  earL.translate(-0.182, 0.165, -0.01);
+  const earR = new THREE.SphereGeometry(0.031, 6, 6);
+  earR.scale(0.55, 1.25, 0.85);
+  earR.translate(0.182, 0.165, -0.01);
+  const earsPair = mergeStaticParts([earL, earR]);
+  earL.dispose();
+  earR.dispose();
 
-  // Cranial hair cap
-  const hairCap = new THREE.SphereGeometry(
-    0.212,
-    lowPowerMode ? 14 : 22,
-    lowPowerMode ? 10 : 16,
+  // Merged cranial hair cap + 4 forehead framing bangs (1 draw call instead of 5!)
+  const hairCapPart = new THREE.SphereGeometry(
+    0.21,
+    lowPowerMode ? 12 : 18,
+    lowPowerMode ? 9 : 14,
     0,
     Math.PI * 2,
     0,
     Math.PI * 0.59,
   );
+  hairCapPart.rotateX(-0.22);
+  hairCapPart.translate(0, 0.195, 0);
 
-  // Sculpted forehead framing bang lock (softens hairline dramatically)
-  const frontBang = new THREE.ConeGeometry(0.052, 0.14, lowPowerMode ? 6 : 8);
+  const hairCapParts: THREE.BufferGeometry[] = [hairCapPart];
+  const bangConfigs: Array<[number, number, number, number, number]> = [
+    [-0.125, 0.245, 0.148, 0.28, 0.22],
+    [-0.045, 0.29, 0.172, 0.12, 0.34],
+    [0.055, 0.29, 0.17, -0.14, 0.34],
+    [0.128, 0.24, 0.146, -0.28, 0.22],
+  ];
+  for (const [bx, by, bz, rz, rx] of bangConfigs) {
+    const bang = new THREE.ConeGeometry(0.05, 0.135, 6);
+    bang.scale(1.0, 1.0, 0.55);
+    bang.rotateX(Math.PI + rx);
+    bang.rotateZ(rz);
+    bang.translate(bx, by, bz);
+    hairCapParts.push(bang);
+  }
+  const hairCapWithBangs = mergeStaticParts(hairCapParts);
+  hairCapParts.forEach((p) => p.dispose());
 
-  const tiara = new THREE.TorusGeometry(0.18, 0.015, 6, lowPowerMode ? 12 : 18, Math.PI * 0.86);
+  const tiara = new THREE.TorusGeometry(0.178, 0.014, 6, lowPowerMode ? 10 : 14, Math.PI * 0.86);
 
   // Short jersey sleeve cap at shoulder
   const sleeve = new THREE.LatheGeometry(
@@ -198,19 +401,48 @@ export function createSharedCharacterAssets(
     limbSegs,
   );
 
-  // Tapered upper arm (deltoid -> elbow)
-  const upperArm = new THREE.CylinderGeometry(0.048, 0.041, 0.21, limbSegs);
-  const elbowJoint = new THREE.SphereGeometry(0.041, 8, 8);
+  // Merged upper arm + elbow joint ball (1 draw call instead of 2 per arm)
+  const upperArmPart = new THREE.CylinderGeometry(0.048, 0.04, 0.21, limbSegs);
+  upperArmPart.translate(0, -0.14, 0);
+  const elbowBall = new THREE.SphereGeometry(0.041, 7, 7);
+  elbowBall.translate(0, -0.245, 0);
+  const upperArmWithElbow = mergeStaticParts([upperArmPart, elbowBall]);
+  upperArmPart.dispose();
+  elbowBall.dispose();
 
   // Tapered athletic forearm (elbow -> wrist)
-  const forearm = new THREE.CylinderGeometry(0.041, 0.034, 0.19, limbSegs);
-  const wrist = new THREE.CylinderGeometry(0.043, 0.041, 0.068, limbSegs);
-  const hand = new THREE.SphereGeometry(0.044, 10, 8);
+  const forearm = new THREE.CylinderGeometry(0.04, 0.033, 0.185, limbSegs);
+  const wristBand = new THREE.CylinderGeometry(0.042, 0.039, 0.062, limbSegs);
 
-  // Anatomically contoured athletic thigh (strong upper quad tapering smoothly to knee)
-  const thigh = new THREE.LatheGeometry(
+  // Articulated sculpted hands (palm + fingers + angled thumb merged into 1 draw call per hand)
+  const buildHand = (side: -1 | 1): THREE.BufferGeometry => {
+    const palm = new THREE.SphereGeometry(0.042, 8, 7);
+    palm.scale(0.82, 1.18, 0.62);
+    palm.translate(0, -0.042, 0.005);
+
+    const fingers = new THREE.CapsuleGeometry(0.025, 0.045, 4, 6);
+    fingers.scale(1.18, 1.0, 0.56);
+    fingers.rotateX(0.14);
+    fingers.translate(0, -0.088, 0.012);
+
+    const thumb = new THREE.CapsuleGeometry(0.014, 0.032, 3, 5);
+    thumb.rotateZ(-side * 0.55);
+    thumb.rotateX(0.28);
+    thumb.translate(-side * 0.032, -0.046, 0.024);
+
+    const merged = mergeStaticParts([palm, fingers, thumb]);
+    palm.dispose();
+    fingers.dispose();
+    thumb.dispose();
+    return merged;
+  };
+  const handL = buildHand(-1);
+  const handR = buildHand(1);
+
+  // Merged athletic thigh + knee joint cap (1 draw call instead of 2 per leg)
+  const thighPart = new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.052, -0.35),
+      new THREE.Vector2(0.052, -0.348),
       new THREE.Vector2(0.058, -0.26),
       new THREE.Vector2(0.072, -0.14),
       new THREE.Vector2(0.082, -0.04),
@@ -219,74 +451,95 @@ export function createSharedCharacterAssets(
     ],
     limbSegs,
   );
+  const kneeBall = new THREE.SphereGeometry(0.054, 8, 7);
+  kneeBall.translate(0, -0.35, 0.004);
+  const thighWithKnee = mergeStaticParts([thighPart, kneeBall]);
+  thighPart.dispose();
+  kneeBall.dispose();
 
-  const kneeJoint = new THREE.SphereGeometry(0.054, 10, 8);
-
-  // Anatomically sculpted lower leg / football sock (full calf muscle tapering to ankle)
+  // Anatomically sculpted lower leg / football sock (full calf tapering to articulated ankle)
   const calfSock = new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.039, -0.29),
+      new THREE.Vector2(0.038, -0.292),
       new THREE.Vector2(0.044, -0.21),
-      new THREE.Vector2(0.064, -0.11),
-      new THREE.Vector2(0.062, -0.04),
-      new THREE.Vector2(0.055, 0.0),
+      new THREE.Vector2(0.063, -0.11),
+      new THREE.Vector2(0.061, -0.04),
+      new THREE.Vector2(0.054, 0.0),
     ],
     limbSegs,
   );
 
-  // Football cleat upper & studded dark soleplate
-  const bootUpper = new THREE.CapsuleGeometry(0.052, 0.125, lowPowerMode ? 5 : 7, limbSegs);
-  const bootSole = new THREE.BoxGeometry(0.104, 0.028, 0.235);
+  // Small ankle ball at foot pivot so flexing ankle never reveals a gap
+  const ankleJoint = new THREE.SphereGeometry(0.041, 7, 6);
+
+  // Sculpted single-mesh anatomical cleat pivoted at ankle (0, 0, 0)
+  // Heel wraps cleanly under ankle; tapered forefoot extends along +Z; bottom sole baked into bootTex
+  const cleatUpper = new THREE.CapsuleGeometry(0.051, 0.132, lowPowerMode ? 4 : 6, limbSegs);
+  cleatUpper.rotateX(Math.PI / 2);
+  cleatUpper.scale(0.98, 0.84, 1.04);
+  cleatUpper.translate(0, -0.048, 0.058);
+
+  const cleatToe = new THREE.SphereGeometry(0.046, 8, 6);
+  cleatToe.scale(0.96, 0.62, 1.12);
+  cleatToe.translate(0, -0.058, 0.138);
+
+  const cleat = mergeStaticParts([cleatUpper, cleatToe]);
+  cleatUpper.dispose();
+  cleatToe.dispose();
 
   const shadow = new THREE.PlaneGeometry(1.38, 1.38);
   const ring = new THREE.PlaneGeometry(1.78, 1.78);
-  const aura = new THREE.CylinderGeometry(0.45, 0.65, 1.82, lowPowerMode ? 12 : 16, 1, true);
+  const aura = new THREE.CylinderGeometry(0.45, 0.65, 1.82, lowPowerMode ? 10 : 14, 1, true);
 
-  const soleMat = new THREE.MeshStandardMaterial({
-    color: '#0f172a',
-    roughness: 0.78,
-    metalness: 0.12,
-  });
+  const hairStyles = buildSharedHairStyles(lowPowerMode);
+  const wingFairy = buildWingGeometry(false, lowPowerMode);
+  const wingShadow = buildWingGeometry(true, lowPowerMode);
 
   const geometries = {
     hip,
     belt,
-    torso,
+    lowerTorso,
+    upperChest,
     collar,
     emblem,
     neck,
     head,
-    ear,
-    hairCap,
-    frontBang,
+    earsPair,
+    hairCapWithBangs,
     tiara,
     sleeve,
-    upperArm,
-    elbowJoint,
+    upperArmWithElbow,
     forearm,
-    wrist,
-    hand,
-    thigh,
-    kneeJoint,
+    wristBand,
+    handL,
+    handR,
+    thighWithKnee,
     calfSock,
-    bootUpper,
-    bootSole,
+    ankleJoint,
+    cleat,
     shadow,
     ring,
     aura,
+    hairStyles,
+    wingFairy,
+    wingShadow,
   };
 
   return {
     fabricBump,
     hairBump,
     geometries,
-    soleMat,
     dispose: () => {
       fabricBump.dispose();
       hairBump.dispose();
-      soleMat.dispose();
-      for (const geo of Object.values(geometries)) {
-        geo.dispose();
+      for (const [key, geo] of Object.entries(geometries)) {
+        if (key === 'hairStyles') {
+          for (const hGeo of Object.values(hairStyles)) {
+            hGeo.dispose();
+          }
+        } else {
+          (geo as THREE.BufferGeometry).dispose();
+        }
       }
     },
   };
@@ -306,14 +559,12 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
   const skinWarmShadow = mixHex(char.skinColor, '#9a4f45', 0.24);
   const skinHighlight = mixHex(char.skinColor, '#ffffff', 0.26);
 
-  // Base skin tone
   ctx.fillStyle = char.skinColor;
   ctx.fillRect(0, 0, vSize, vSize);
 
   const cx = vSize * 0.5;
   const cy = vSize * 0.52;
 
-  // Soft jaw/chin & neck ambient occlusion gradient near lower pole
   const chinAo = ctx.createLinearGradient(0, cy + 38, 0, vSize);
   chinAo.addColorStop(0, 'rgba(90,45,35,0)');
   chinAo.addColorStop(0.45, 'rgba(90,45,35,0.16)');
@@ -321,7 +572,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
   ctx.fillStyle = chinAo;
   ctx.fillRect(0, cy + 38, vSize, vSize - (cy + 38));
 
-  // Forehead & cheekbone sculpted specular highlight
   const fGrad = ctx.createRadialGradient(cx, cy - 56, 8, cx, cy - 42, 102);
   fGrad.addColorStop(0, skinHighlight);
   fGrad.addColorStop(0.5, 'rgba(255,255,255,0.12)');
@@ -331,7 +581,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
   ctx.fillRect(0, 0, vSize, vSize);
   ctx.globalAlpha = 1;
 
-  // Subtle temple & side-of-face contour shading for 3D depth
   for (const dir of [-1, 1]) {
     const temple = ctx.createRadialGradient(cx + dir * 74, cy + 2, 10, cx + dir * 74, cy + 2, 54);
     temple.addColorStop(0, 'rgba(110,58,48,0.16)');
@@ -341,7 +590,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.arc(cx + dir * 74, cy + 2, 54, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rosy natural cheek blush + soft cheekbone highlight
     const blush = ctx.createRadialGradient(cx + dir * 40, cy + 16, 4, cx + dir * 40, cy + 16, 30);
     blush.addColorStop(0, 'rgba(232, 96, 118, 0.28)');
     blush.addColorStop(0.6, 'rgba(232, 96, 118, 0.11)');
@@ -360,12 +608,10 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.fill();
   }
 
-  // Hyper-detailed expressive eyes
   for (const dir of [-1, 1]) {
     const ex = cx + dir * 28;
     const ey = cy - 6;
 
-    // Orbital socket depth
     const sock = ctx.createRadialGradient(ex, ey - 3, 5, ex, ey, 24);
     sock.addColorStop(0, 'rgba(88,46,38,0.18)');
     sock.addColorStop(1, 'rgba(88,46,38,0)');
@@ -374,14 +620,12 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.arc(ex, ey, 24, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle upper eyelid crease
     ctx.strokeStyle = skinWarmShadow;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.ellipse(ex, ey - 3.5, 14.5, 11.2, 0, Math.PI * 1.15, Math.PI * 1.85);
     ctx.stroke();
 
-    // Almond sclera with subtle top shadow under upper lid
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(ex, ey, 13.5, 9.6, 0, 0, Math.PI * 2);
@@ -394,7 +638,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.fillStyle = scleraGrad;
     ctx.fillRect(ex - 16, ey - 12, 32, 24);
 
-    // Multi-tone iris with dark limbal ring and radiant inner glow
     const irisY = ey + 0.6;
     const irisGrad = ctx.createRadialGradient(ex, irisY + 1.5, 1.5, ex, irisY, 8.6);
     irisGrad.addColorStop(0, mixHex(char.eyeColor, '#ffffff', 0.48));
@@ -406,7 +649,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.arc(ex, irisY, 8.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle radial iris fibers
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 0.8;
     for (let ray = 0; ray < 10; ray++) {
@@ -417,17 +659,14 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
       ctx.stroke();
     }
 
-    // Deep pupil
     ctx.fillStyle = '#09090b';
     ctx.beginPath();
     ctx.arc(ex, irisY, 3.6, 0, Math.PI * 2);
     ctx.fill();
 
-    // Upper-eyelid cast shadow over top of iris
     ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
     ctx.fillRect(ex - 14, ey - 10, 28, 5.2);
 
-    // Crisp dual specular catchlights
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(ex - 2.8, ey - 2.3, 2.4, 0, Math.PI * 2);
@@ -437,7 +676,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.fill();
     ctx.restore();
 
-    // Defined upper lash line with subtle outer flick
     ctx.strokeStyle = '#18181b';
     ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
@@ -445,21 +683,18 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.ellipse(ex, ey, 14.2, 10.2, 0, Math.PI * 1.06, Math.PI * 1.94);
     ctx.stroke();
 
-    // Outer lash accent
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(ex + dir * 12.5, ey - 2.5);
     ctx.lineTo(ex + dir * 16.5, ey - 5.2);
     ctx.stroke();
 
-    // Soft lower lash rim
     ctx.strokeStyle = 'rgba(40, 25, 25, 0.36)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.ellipse(ex, ey, 12.6, 9.4, 0, Math.PI * 0.16, Math.PI * 0.84);
     ctx.stroke();
 
-    // Natural tapered eyebrows
     ctx.strokeStyle = shadeHex(char.hairColor, 0.75);
     ctx.lineWidth = 3.4;
     ctx.lineCap = 'round';
@@ -474,7 +709,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.stroke();
   }
 
-  // Sculpted nose bridge highlight, side contour & subtle nostrils
   const noseGrad = ctx.createLinearGradient(cx, cy - 4, cx, cy + 20);
   noseGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
   noseGrad.addColorStop(0.75, 'rgba(255,255,255,0.34)');
@@ -496,17 +730,14 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
     ctx.fill();
   }
 
-  // Natural contoured lips with cupid's bow & lower-lip gloss highlight
   const lipMain = char.faction === 'witches' ? '#9f1239' : '#e11d48';
   const lipUpper = shadeHex(lipMain, 0.82);
 
-  // Subtle shadow under lower lip
   ctx.fillStyle = 'rgba(110,55,48,0.18)';
   ctx.beginPath();
   ctx.ellipse(cx, cy + 43.5, 9, 2.4, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Lower lip
   ctx.fillStyle = lipMain;
   ctx.beginPath();
   ctx.moveTo(cx - 13, cy + 34.5);
@@ -514,7 +745,6 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
   ctx.quadraticCurveTo(cx, cy + 35.5, cx - 13, cy + 34.5);
   ctx.fill();
 
-  // Upper lip with cupid's bow
   ctx.fillStyle = lipUpper;
   ctx.beginPath();
   ctx.moveTo(cx - 13, cy + 34.5);
@@ -523,13 +753,11 @@ function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THRE
   ctx.quadraticCurveTo(cx, cy + 36.2, cx - 13, cy + 34.5);
   ctx.fill();
 
-  // Soft glossy highlight on lower lip
   ctx.fillStyle = 'rgba(255,255,255,0.42)';
   ctx.beginPath();
   ctx.ellipse(cx, cy + 38.2, 4.6, 1.4, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle hairline shadow at top of head
   const hairline = ctx.createLinearGradient(0, 0, 0, cy - 68);
   hairline.addColorStop(0, skinDark);
   hairline.addColorStop(1, 'rgba(0,0,0,0)');
@@ -552,9 +780,6 @@ function createJerseyTexture(
   faction: CharacterDef['faction'],
   lowPower: boolean,
 ): THREE.CanvasTexture {
-  // LatheGeometry UV layout:
-  // u = 0 / 1 -> FRONT (+Z), u = 0.25 -> LEFT (+X), u = 0.5 -> BACK (-Z), u = 0.75 -> RIGHT (-X)
-  // canvas y = 0 -> top (collar), canvas y = h -> bottom (waist)
   const w = lowPower ? 256 : 512;
   const h = lowPower ? 256 : 512;
   const scale = w / 512;
@@ -566,7 +791,6 @@ function createJerseyTexture(
   const vW = 512;
   const vH = 512;
 
-  // Base jersey gradient (subtle athletic depth from shoulders to waist)
   const baseGrad = ctx.createLinearGradient(0, 0, 0, vH);
   baseGrad.addColorStop(0, mixHex(kitPrimary, '#ffffff', 0.14));
   baseGrad.addColorStop(0.52, kitPrimary);
@@ -574,13 +798,11 @@ function createJerseyTexture(
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, vW, vH);
 
-  // Subtle vertical athletic mesh stripes
   ctx.fillStyle = 'rgba(255,255,255,0.055)';
   for (let x = 0; x < vW; x += 24) {
     ctx.fillRect(x, 0, 10, vH);
   }
 
-  // Breathable side panels (centered on u=0.25 left and u=0.75 right)
   const panelColor = shadeHex(kitPrimary, 0.72);
   for (const px of [vW * 0.25, vW * 0.75]) {
     ctx.fillStyle = panelColor;
@@ -590,9 +812,7 @@ function createJerseyTexture(
     ctx.fillRect(px + 23, 100, 5, vH - 120);
   }
 
-  // Front athletic chevron / V-sash (wraps seamlessly across u=0 and u=1)
   const drawFrontDesign = (centerX: number) => {
-    // Dynamic chest chevron
     ctx.fillStyle = kitSecondary;
     ctx.beginPath();
     ctx.moveTo(centerX - 88, 168);
@@ -604,7 +824,6 @@ function createJerseyTexture(
     ctx.closePath();
     ctx.fill();
 
-    // Accent metallic piping under chevron
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -613,7 +832,6 @@ function createJerseyTexture(
     ctx.lineTo(centerX + 84, 212);
     ctx.stroke();
 
-    // V-neck collar trim
     ctx.strokeStyle = kitSecondary;
     ctx.lineWidth = 10;
     ctx.beginPath();
@@ -622,7 +840,6 @@ function createJerseyTexture(
     ctx.lineTo(centerX + 58, 24);
     ctx.stroke();
 
-    // Subtle embroidered club crest on left chest
     ctx.fillStyle = accentColor;
     ctx.beginPath();
     ctx.arc(centerX + 46, 146, 13, 0, Math.PI * 2);
@@ -634,19 +851,16 @@ function createJerseyTexture(
   drawFrontDesign(0);
   drawFrontDesign(vW);
 
-  // Back shoulder yoke & crisp athletic jersey number (centered cleanly at u=0.5)
   const backX = vW * 0.5;
   ctx.fillStyle = kitSecondary;
   ctx.fillRect(backX - 78, 86, 156, 10);
 
-  // Subtle decorative arc above jersey number
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   ctx.font = '700 22px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(faction === 'fairies' ? 'ALTEA' : 'OMBRA', backX, 132);
 
-  // Bold outlined jersey number on back
   const numStr = String(jerseyNumber);
   ctx.font = '900 132px system-ui, -apple-system, sans-serif';
   ctx.lineJoin = 'round';
@@ -656,7 +870,6 @@ function createJerseyTexture(
   ctx.fillStyle = '#ffffff';
   ctx.fillText(numStr, backX, 262);
 
-  // Waist hem trim & stitched seam shadow
   ctx.fillStyle = kitSecondary;
   ctx.fillRect(0, vH - 22, vW, 12);
   const waistShadow = ctx.createLinearGradient(0, vH - 58, 0, vH);
@@ -692,7 +905,6 @@ function createShortsTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle vertical athletic pleat/fold shading
   for (let x = 0; x < 256; x += 32) {
     ctx.fillStyle = 'rgba(0,0,0,0.08)';
     ctx.fillRect(x, 0, 6, 256);
@@ -700,7 +912,6 @@ function createShortsTexture(
     ctx.fillRect(x + 6, 0, 4, 256);
   }
 
-  // Side racing stripes at u=0.25 and u=0.75
   for (const sx of [64, 192]) {
     ctx.fillStyle = kitPrimary;
     ctx.fillRect(sx - 9, 0, 18, 256);
@@ -708,7 +919,6 @@ function createShortsTexture(
     ctx.fillRect(sx - 2, 0, 4, 256);
   }
 
-  // Lower hem accent border
   ctx.fillStyle = kitPrimary;
   ctx.fillRect(0, 232, 256, 14);
 
@@ -735,13 +945,11 @@ function createSockTexture(
   ctx.fillStyle = kitSecondary;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Ribbed knit micro-lines
   ctx.fillStyle = 'rgba(0,0,0,0.06)';
   for (let x = 0; x < 256; x += 8) {
     ctx.fillRect(x, 0, 3, 256);
   }
 
-  // Classic double football sock hoops near the knee (top of canvas = top of sock)
   ctx.fillStyle = kitPrimary;
   ctx.fillRect(0, 18, 256, 20);
   ctx.fillStyle = '#ffffff';
@@ -749,7 +957,6 @@ function createSockTexture(
   ctx.fillStyle = kitPrimary;
   ctx.fillRect(0, 66, 256, 14);
 
-  // Subtle ankle shadow where sock meets cleat
   const ankleShadow = ctx.createLinearGradient(0, 210, 0, 256);
   ankleShadow.addColorStop(0, 'rgba(0,0,0,0)');
   ankleShadow.addColorStop(1, 'rgba(0,0,0,0.32)');
@@ -777,24 +984,31 @@ function createBootTexture(
   ctx.scale(scale, scale);
 
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, mixHex(kitPrimary, '#ffffff', 0.12));
-  grad.addColorStop(0.65, kitPrimary);
-  grad.addColorStop(1, shadeHex(kitPrimary, 0.65));
+  grad.addColorStop(0, mixHex(kitPrimary, '#ffffff', 0.14));
+  grad.addColorStop(0.58, kitPrimary);
+  grad.addColorStop(0.74, '#0f172a');
+  grad.addColorStop(1, '#020617');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
   // Speed stripes along cleat flanks
   ctx.fillStyle = kitSecondary;
-  ctx.fillRect(0, 96, 256, 18);
+  ctx.fillRect(0, 96, 256, 16);
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 122, 256, 10);
+  ctx.fillRect(0, 118, 256, 9);
 
-  // Lace zone accent
+  // Lace zone accent on instep
   ctx.fillStyle = 'rgba(15,23,42,0.72)';
-  ctx.fillRect(98, 34, 60, 140);
+  ctx.fillRect(98, 28, 60, 128);
   ctx.fillStyle = '#f8fafc';
-  for (let y = 52; y <= 156; y += 22) {
-    ctx.fillRect(104, y, 48, 7);
+  for (let y = 44; y <= 140; y += 20) {
+    ctx.fillRect(104, y, 48, 6);
+  }
+
+  // Studded sole accents along bottom edge
+  ctx.fillStyle = '#334155';
+  for (let x = 18; x < 240; x += 28) {
+    ctx.fillRect(x, 214, 14, 34);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -812,7 +1026,6 @@ function createHairTexture(hairColor: string, lowPower: boolean): THREE.CanvasTe
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
-  // Root-to-tip tonal depth
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0, shadeHex(hairColor, 0.72));
   grad.addColorStop(0.32, hairColor);
@@ -821,7 +1034,6 @@ function createHairTexture(hairColor: string, lowPower: boolean): THREE.CanvasTe
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Fine directional hair strands
   const darkStrand = shadeHex(hairColor, 0.64);
   const lightStrand = mixHex(hairColor, '#ffffff', 0.28);
   for (let x = 0; x < 256; x += 3) {
@@ -831,7 +1043,6 @@ function createHairTexture(hairColor: string, lowPower: boolean): THREE.CanvasTe
   }
   ctx.globalAlpha = 1;
 
-  // Silky anisotropic specular crown band
   const sheen = ctx.createLinearGradient(0, 62, 0, 128);
   sheen.addColorStop(0, 'rgba(255,255,255,0)');
   sheen.addColorStop(0.5, 'rgba(255,255,255,0.24)');
@@ -864,7 +1075,6 @@ function createWingTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Delicate crystalline / fairy veins
   ctx.strokeStyle = 'rgba(255,255,255,0.76)';
   ctx.lineWidth = wingStyle === 'crystal' ? 3 : 2;
   for (let i = 0; i < 6; i++) {
@@ -885,36 +1095,6 @@ function createWingTexture(
   return tex;
 }
 
-function createWingGeometry(
-  wingStyle: WingStyle,
-  faction: CharacterDef['faction'],
-  lowPower: boolean,
-): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape();
-  if (wingStyle === 'shadow' || (faction === 'witches' && wingStyle === 'crystal')) {
-    shape.moveTo(0, 0);
-    shape.bezierCurveTo(0.28, 0.34, 0.72, 0.48, 0.85, 0.25);
-    shape.bezierCurveTo(0.65, 0.05, 0.78, -0.15, 0.56, -0.34);
-    shape.bezierCurveTo(0.32, -0.22, 0.14, -0.18, 0, -0.12);
-    shape.closePath();
-  } else {
-    shape.moveTo(0, 0.04);
-    shape.bezierCurveTo(0.22, 0.44, 0.76, 0.54, 0.82, 0.12);
-    shape.bezierCurveTo(0.84, -0.08, 0.5, -0.16, 0.66, -0.34);
-    shape.bezierCurveTo(0.45, -0.48, 0.16, -0.3, 0, -0.1);
-    shape.closePath();
-  }
-
-  return new THREE.ExtrudeGeometry(shape, {
-    depth: 0.018,
-    curveSegments: lowPower ? 5 : 10,
-    bevelEnabled: !lowPower,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
-    bevelSegments: 2,
-  });
-}
-
 export function buildHyperRealisticCharacter(
   char: CharacterDef,
   kitPrimary: string,
@@ -924,10 +1104,11 @@ export function buildHyperRealisticCharacter(
   sharedAssets: SharedCharacterAssets,
   shadowTex: THREE.Texture,
   ringTex: THREE.Texture,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  _trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
   trackTex: <T extends THREE.Texture>(t: T) => T,
   jerseyNumber = 10,
+  isGoalkeeper = false,
 ): Character3DRig {
   const root = new THREE.Group();
   const bodyPivot = new THREE.Group();
@@ -936,7 +1117,7 @@ export function buildHyperRealisticCharacter(
   const castShadow = !lowPowerMode;
   const g = sharedAssets.geometries;
 
-  // Baked procedural textures (zero extra draw calls, massive visual fidelity boost)
+  // Baked procedural textures (shared geometries keep GPU draw calls ~30% lower than unmerged rigs)
   const faceTex = trackTex(createRealisticFaceTexture(char, lowPowerMode));
   const jerseyTex = trackTex(
     createJerseyTexture(
@@ -954,7 +1135,6 @@ export function buildHyperRealisticCharacter(
   const hairTex = trackTex(createHairTexture(char.hairColor, lowPowerMode));
   const wingTex = trackTex(createWingTexture(char, wingStyle, lowPowerMode));
 
-  // Materials (standard PBR on lowPowerMode tablets to keep 60fps silky smooth)
   const skinMat = trackMat(
     lowPowerMode
       ? new THREE.MeshStandardMaterial({
@@ -971,6 +1151,18 @@ export function buildHyperRealisticCharacter(
           sheenColor: new THREE.Color('#ffdfd3'),
         }),
   );
+
+  const handMat = isGoalkeeper
+    ? trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#f8fafc',
+          emissive: char.accentColor,
+          emissiveIntensity: 0.12,
+          roughness: 0.36,
+          metalness: 0.06,
+        }),
+      )
+    : skinMat;
 
   const headMat = trackMat(
     lowPowerMode
@@ -1140,159 +1332,102 @@ export function buildHyperRealisticCharacter(
         }),
   );
 
-  // 1. Contoured Pelvis / Athletic Shorts + Belt
+  // 1. Articulated Pelvis (Hip counter-twist, lateral drop & shorts + belt)
+  const pelvis = new THREE.Group();
+  pelvis.position.y = 0.72;
+  bodyPivot.add(pelvis);
+
   const hipMesh = new THREE.Mesh(g.hip, shortsMat);
-  hipMesh.position.y = 0.72;
   hipMesh.castShadow = castShadow;
-  bodyPivot.add(hipMesh);
+  pelvis.add(hipMesh);
 
   const beltMesh = new THREE.Mesh(g.belt, metalAccentMat);
   beltMesh.rotation.x = Math.PI / 2;
-  beltMesh.position.y = 0.92;
-  bodyPivot.add(beltMesh);
+  beltMesh.position.y = 0.2;
+  pelvis.add(beltMesh);
 
-  // 2. Sculpted Athletic Torso + Collar + Chest Crest
+  // 2. Two-Segment Articulated Spine: Lumbar Waist (torso) -> Thoracic Upper Chest (chest)
   const torso = new THREE.Group();
-  torso.position.y = 0.92;
-  bodyPivot.add(torso);
+  torso.position.y = 0.2;
+  pelvis.add(torso);
 
-  const torsoMesh = new THREE.Mesh(g.torso, jerseyMat);
-  torsoMesh.castShadow = castShadow;
-  torso.add(torsoMesh);
+  const lowerTorsoMesh = new THREE.Mesh(g.lowerTorso, jerseyMat);
+  lowerTorsoMesh.castShadow = castShadow;
+  torso.add(lowerTorsoMesh);
+
+  const chest = new THREE.Group();
+  chest.position.y = 0.195;
+  torso.add(chest);
+
+  const upperChestMesh = new THREE.Mesh(g.upperChest, jerseyMat);
+  upperChestMesh.castShadow = castShadow;
+  chest.add(upperChestMesh);
 
   const collarMesh = new THREE.Mesh(g.collar, wristMat);
   collarMesh.rotation.x = Math.PI / 2;
-  collarMesh.position.y = 0.53;
-  torso.add(collarMesh);
+  collarMesh.position.y = 0.335;
+  chest.add(collarMesh);
 
   const emblemMesh = new THREE.Mesh(g.emblem, metalAccentMat);
-  emblemMesh.position.set(0, 0.34, 0.205);
+  emblemMesh.position.set(0, 0.15, 0.205);
   emblemMesh.scale.set(1, 1.28, 0.42);
-  torso.add(emblemMesh);
+  chest.add(emblemMesh);
 
-  // 3. Sculpted Neck, Head, Ears, Face & Layered Hair with Framing Bangs
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.555, 0);
-  torso.add(headGroup);
+  // 3. Articulated Neck -> Head -> Secondary Hair Swing Pivot
+  const neck = new THREE.Group();
+  neck.position.set(0, 0.355, 0);
+  chest.add(neck);
 
   const neckMesh = new THREE.Mesh(g.neck, skinMat);
   neckMesh.position.y = 0.045;
-  headGroup.add(neckMesh);
+  neck.add(neckMesh);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.068, 0);
+  neck.add(headGroup);
 
   const headMesh = new THREE.Mesh(g.head, headMat);
-  headMesh.position.y = 0.245;
+  headMesh.position.y = 0.175;
   headMesh.scale.set(0.94, 1.08, 0.97);
-  // Rotate so UV center (u=0.5) faces +Z
   headMesh.rotation.y = -Math.PI / 2;
   headMesh.castShadow = castShadow;
   headGroup.add(headMesh);
 
-  // Subtle sculpted ears on head flanks
-  for (const dir of [-1, 1]) {
-    const earMesh = new THREE.Mesh(g.ear, skinMat);
-    earMesh.position.set(dir * 0.184, 0.23, -0.01);
-    earMesh.scale.set(0.55, 1.25, 0.85);
-    headGroup.add(earMesh);
-  }
+  const earsMesh = new THREE.Mesh(g.earsPair, skinMat);
+  headGroup.add(earsMesh);
 
-  // Hair cap
-  const hairCap = new THREE.Mesh(g.hairCap, hairMat);
-  hairCap.position.y = 0.26;
-  hairCap.rotation.x = -0.22;
-  hairCap.castShadow = castShadow;
-  headGroup.add(hairCap);
+  const hairCapMesh = new THREE.Mesh(g.hairCapWithBangs, hairMat);
+  hairCapMesh.castShadow = castShadow;
+  headGroup.add(hairCapMesh);
 
-  // Sculpted forehead framing locks (breaks up rigid helmet look naturally)
-  const bangConfigs: Array<[number, number, number, number, number]> = [
-    [-0.125, 0.31, 0.15, 0.28, 0.22],
-    [-0.045, 0.355, 0.175, 0.12, 0.34],
-    [0.055, 0.355, 0.172, -0.14, 0.34],
-    [0.128, 0.305, 0.148, -0.28, 0.22],
-  ];
-  for (const [bx, by, bz, rz, rx] of bangConfigs) {
-    const bang = new THREE.Mesh(g.frontBang, hairMat);
-    bang.position.set(bx, by, bz);
-    bang.rotation.set(Math.PI + rx, 0, rz);
-    bang.scale.set(1.0, 1.0, 0.55);
-    headGroup.add(bang);
-  }
-
-  // Hairstyle-specific 3D sculpted back/side locks
-  if (char.hairStyle === 'long_wave') {
-    const backCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.34, -0.14),
-      new THREE.Vector3(0, 0.12, -0.22),
-      new THREE.Vector3(0, -0.2, -0.18),
-    ]);
-    const backHairGeo = trackGeo(new THREE.TubeGeometry(backCurve, lowPowerMode ? 8 : 12, 0.14, lowPowerMode ? 8 : 10, false));
-    const backHair = new THREE.Mesh(backHairGeo, hairMat);
-    backHair.scale.set(1.25, 1, 0.65);
-    backHair.castShadow = castShadow;
-    headGroup.add(backHair);
-  } else if (char.hairStyle === 'twin_tail') {
-    for (const dir of [-1, 1]) {
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(dir * 0.16, 0.36, -0.06),
-        new THREE.Vector3(dir * 0.3, 0.24, -0.12),
-        new THREE.Vector3(dir * 0.26, -0.08, -0.14),
-      ]);
-      const tailGeo = trackGeo(new THREE.TubeGeometry(curve, lowPowerMode ? 7 : 10, 0.068, lowPowerMode ? 6 : 8, false));
-      const tail = new THREE.Mesh(tailGeo, hairMat);
-      tail.castShadow = castShadow;
-      headGroup.add(tail);
-    }
-  } else if (char.hairStyle === 'spiky') {
-    const spikeGeo = trackGeo(new THREE.ConeGeometry(0.08, 0.26, 7));
-    for (let s = 0; s < 6; s++) {
-      const ang = (s / 6) * Math.PI - Math.PI / 2;
-      const spike = new THREE.Mesh(spikeGeo, hairMat);
-      spike.position.set(Math.sin(ang) * 0.22, 0.3 + (s % 2) * 0.08, -0.12);
-      spike.rotation.z = -ang * 0.85;
-      spike.rotation.x = -0.35;
-      headGroup.add(spike);
-    }
-  } else if (char.hairStyle === 'braids') {
-    for (const dir of [-1, 1]) {
-      for (let seg = 0; seg < 4; seg++) {
-        const beadGeo = trackGeo(new THREE.SphereGeometry(0.055 - seg * 0.008, 8, 8));
-        const bead = new THREE.Mesh(beadGeo, hairMat);
-        bead.position.set(dir * (0.17 + seg * 0.02), 0.18 - seg * 0.09, -0.09);
-        headGroup.add(bead);
-      }
-    }
-  } else if (char.hairStyle === 'crown_bun') {
-    const bunGeo = trackGeo(new THREE.SphereGeometry(0.11, 12, 10));
-    const bun = new THREE.Mesh(bunGeo, hairMat);
-    bun.position.set(0, 0.47, -0.04);
-    headGroup.add(bun);
-  } else {
-    const bobGeo = trackGeo(
-      new THREE.CylinderGeometry(0.21, 0.22, 0.22, lowPowerMode ? 12 : 16, 1, false, Math.PI * 0.4, Math.PI * 1.2),
-    );
-    const bob = new THREE.Mesh(bobGeo, hairMat);
-    bob.position.set(0, 0.22, -0.02);
-    headGroup.add(bob);
-  }
-
-  // Tiara / Headband
   const tiara = new THREE.Mesh(g.tiara, metalAccentMat);
-  tiara.position.set(0, 0.375, 0.03);
+  tiara.position.set(0, 0.308, 0.03);
   tiara.rotation.x = -0.7;
   tiara.rotation.z = Math.PI * 0.08;
   headGroup.add(tiara);
 
-  // 4. Articulated Athletic Arms (Shoulder Sleeve + Upper Arm + Articulated Elbow + Forearm + Wristband + Hand)
-  const makeArm = (dir: number): { shoulder: THREE.Group; elbow: THREE.Group } => {
+  // Secondary articulated hair-motion pivot (trails behind running, jumping & diving!)
+  const hairSwing = new THREE.Group();
+  hairSwing.position.set(0, 0.245, -0.13);
+  headGroup.add(hairSwing);
+
+  const hairStyleMesh = new THREE.Mesh(g.hairStyles[char.hairStyle], hairMat);
+  hairStyleMesh.castShadow = castShadow;
+  hairSwing.add(hairStyleMesh);
+
+  // 4. Articulated 3-Joint Arms: Shoulder -> Elbow -> Wrist/Hand
+  const makeArm = (
+    dir: -1 | 1,
+  ): { shoulder: THREE.Group; elbow: THREE.Group; wrist: THREE.Group } => {
     const shoulder = new THREE.Group();
-    shoulder.position.set(dir * 0.245, 0.445, 0);
+    shoulder.position.set(dir * 0.242, 0.252, 0);
 
     const sleeve = new THREE.Mesh(g.sleeve, sleeveMat);
     sleeve.position.y = -0.02;
     sleeve.castShadow = castShadow;
     shoulder.add(sleeve);
 
-    const upper = new THREE.Mesh(g.upperArm, skinMat);
-    upper.position.y = -0.14;
+    const upper = new THREE.Mesh(g.upperArmWithElbow, skinMat);
     upper.castShadow = castShadow;
     shoulder.add(upper);
 
@@ -1300,37 +1435,41 @@ export function buildHyperRealisticCharacter(
     elbow.position.y = -0.245;
     shoulder.add(elbow);
 
-    const joint = new THREE.Mesh(g.elbowJoint, skinMat);
-    elbow.add(joint);
-
     const lower = new THREE.Mesh(g.forearm, skinMat);
-    lower.position.y = -0.095;
+    lower.position.y = -0.092;
     lower.castShadow = castShadow;
     elbow.add(lower);
 
-    const wrist = new THREE.Mesh(g.wrist, wristMat);
-    wrist.position.y = -0.16;
+    const wristBandMesh = new THREE.Mesh(g.wristBand, wristMat);
+    wristBandMesh.position.y = -0.156;
+    elbow.add(wristBandMesh);
+
+    const wrist = new THREE.Group();
+    wrist.position.y = -0.184;
     elbow.add(wrist);
 
-    const hand = new THREE.Mesh(g.hand, skinMat);
-    hand.position.y = -0.215;
-    hand.scale.set(0.88, 1.15, 0.78);
-    elbow.add(hand);
+    const handMesh = new THREE.Mesh(dir === -1 ? g.handL : g.handR, handMat);
+    if (isGoalkeeper) {
+      handMesh.scale.set(1.26, 1.18, 1.32);
+    }
+    wrist.add(handMesh);
 
-    return { shoulder, elbow };
+    return { shoulder, elbow, wrist };
   };
 
   const leftArm = makeArm(-1);
   const rightArm = makeArm(1);
-  torso.add(leftArm.shoulder);
-  torso.add(rightArm.shoulder);
+  chest.add(leftArm.shoulder);
+  chest.add(rightArm.shoulder);
 
-  // 5. Articulated Athletic Legs (Sculpted Thigh + Knee + Sculpted Hooped Sock/Calf + Striped Cleat & Soleplate)
-  const makeLeg = (dir: number): { hip: THREE.Group; knee: THREE.Group } => {
+  // 5. Articulated 3-Joint Legs: Hip -> Knee -> Ankle/Cleat (attached to pelvis!)
+  const makeLeg = (
+    dir: -1 | 1,
+  ): { hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group } => {
     const hip = new THREE.Group();
-    hip.position.set(dir * 0.105, 0.74, 0);
+    hip.position.set(dir * 0.105, 0.02, 0);
 
-    const thigh = new THREE.Mesh(g.thigh, skinMat);
+    const thigh = new THREE.Mesh(g.thighWithKnee, skinMat);
     thigh.castShadow = castShadow;
     hip.add(thigh);
 
@@ -1338,50 +1477,50 @@ export function buildHyperRealisticCharacter(
     knee.position.y = -0.35;
     hip.add(knee);
 
-    const kneeCap = new THREE.Mesh(g.kneeJoint, skinMat);
-    knee.add(kneeCap);
-
     const sock = new THREE.Mesh(g.calfSock, sockMat);
     sock.castShadow = castShadow;
     knee.add(sock);
 
-    // Football cleat upper + dark studded soleplate
-    const boot = new THREE.Mesh(g.bootUpper, bootMat);
-    boot.rotation.x = Math.PI / 2;
-    boot.position.set(0, -0.315, 0.055);
-    boot.castShadow = castShadow;
-    knee.add(boot);
+    const ankle = new THREE.Group();
+    ankle.position.y = -0.292;
+    knee.add(ankle);
 
-    const sole = new THREE.Mesh(g.bootSole, sharedAssets.soleMat);
-    sole.position.set(0, -0.358, 0.055);
-    knee.add(sole);
+    const ankleBall = new THREE.Mesh(g.ankleJoint, sockMat);
+    ankle.add(ankleBall);
 
-    return { hip, knee };
+    const cleatMesh = new THREE.Mesh(g.cleat, bootMat);
+    cleatMesh.castShadow = castShadow;
+    ankle.add(cleatMesh);
+
+    return { hip, knee, ankle };
   };
 
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
-  bodyPivot.add(leftLeg.hip);
-  bodyPivot.add(rightLeg.hip);
+  pelvis.add(leftLeg.hip);
+  pelvis.add(rightLeg.hip);
 
-  // 6. Iridescent 3D Wings
-  const wingGeo = trackGeo(createWingGeometry(wingStyle, char.faction, lowPowerMode));
+  // 6. Shared Iridescent 3D Wings attached to Upper Chest
+  const useShadowWing =
+    wingStyle === 'shadow' || (char.faction === 'witches' && wingStyle === 'crystal');
+  const wingGeo = useShadowWing ? g.wingShadow : g.wingFairy;
+
   const wingL = new THREE.Group();
-  wingL.position.set(-0.08, 0.36, -0.15);
+  wingL.position.set(-0.08, 0.17, -0.155);
   const wingLMesh = new THREE.Mesh(wingGeo, wingMat);
   wingLMesh.scale.set(-1, 1, 1);
   wingLMesh.rotation.y = 0.35;
   wingL.add(wingLMesh);
-  torso.add(wingL);
+  chest.add(wingL);
 
   const wingR = new THREE.Group();
-  wingR.position.set(0.08, 0.36, -0.15);
+  wingR.position.set(0.08, 0.17, -0.155);
   const wingRMesh = new THREE.Mesh(wingGeo, wingMat);
   wingRMesh.rotation.y = -0.35;
   wingR.add(wingRMesh);
-  torso.add(wingR);
+  chest.add(wingR);
 
-  // 7. Ground Contact Shadow + Active Ring + Magic Aura Shell (shared geometries)
+  // 7. Ground Contact Shadow + Active Ring + Magic Aura Shell
   const shadowMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: shadowTex,
@@ -1424,16 +1563,24 @@ export function buildHyperRealisticCharacter(
   return {
     root,
     bodyPivot,
+    pelvis,
     torso,
+    chest,
+    neck,
     headGroup,
+    hairSwing,
     armL: leftArm.shoulder,
     armR: rightArm.shoulder,
     elbowL: leftArm.elbow,
     elbowR: rightArm.elbow,
+    wristL: leftArm.wrist,
+    wristR: rightArm.wrist,
     legL: leftLeg.hip,
     legR: rightLeg.hip,
     kneeL: leftLeg.knee,
     kneeR: rightLeg.knee,
+    ankleL: leftLeg.ankle,
+    ankleR: rightLeg.ankle,
     wingL,
     wingR,
     ringMesh,

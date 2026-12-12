@@ -35,8 +35,8 @@ import type {
   TournamentMatchContext,
   TournamentState,
 } from './types/game';
+import { enterFullscreen, lockLandscapeOrientation } from './utils/fullscreen';
 import { computeMatchPoints } from './utils/scoring';
-import { enterFullscreen, exitFullscreen } from './utils/fullscreen';
 
 type ActiveTab = 'match' | 'tournament' | 'customize' | 'scores';
 
@@ -194,7 +194,8 @@ function MagiaGoalApp() {
   );
 
   const exitMatchToMenu = useCallback(() => {
-    void exitFullscreen();
+    // Keep fullscreen & landscape lock active when returning to menu!
+    void lockLandscapeOrientation();
     setActiveTournamentMatch(null);
     setMode('menu');
     if (justWonTournamentRef.current) {
@@ -205,7 +206,7 @@ function MagiaGoalApp() {
   }, []);
 
   const continueToTournamentBracket = useCallback(() => {
-    void exitFullscreen();
+    void lockLandscapeOrientation();
     setActiveTournamentMatch(null);
     setActiveTab('tournament');
     setMode('menu');
@@ -276,10 +277,10 @@ function MagiaGoalApp() {
   }
 
   return (
-    <div className="min-h-screen bg-[#080914] text-slate-100">
-      {/* Compact 3-Zone Top Bar Contract (respects 15% mobile landscape cap) */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080914]/92 backdrop-blur-md">
-        <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#080914] text-slate-100">
+      {/* Compact 3-Zone Top Bar Contract (48px height, zero scrolling) */}
+      <header className="z-30 h-12 shrink-0 border-b border-white/10 bg-[#080914]/95 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
           {/* Zone 1: Single text wordmark */}
           <button
             type="button"
@@ -303,7 +304,7 @@ function MagiaGoalApp() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex min-h-[44px] items-center border-b-2 whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex h-12 items-center border-b-2 whitespace-nowrap shrink-0 transition-colors ${
                   activeTab === item.id
                     ? 'border-pink-500 text-white'
                     : 'border-transparent text-slate-400 hover:text-slate-100'
@@ -325,7 +326,7 @@ function MagiaGoalApp() {
                   openSetupModal('mode', activeTab === 'tournament' ? 'tournament' : 'quick');
                 }
               }}
-              className="flex h-10 items-center gap-1.5 rounded-xl bg-pink-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-pink-500 whitespace-nowrap shrink-0 sm:px-4"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-pink-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-pink-500 whitespace-nowrap shrink-0 sm:px-4"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               <span>{activeTab === 'tournament' ? 'Gioca Torneo' : 'Gioca'}</span>
@@ -334,8 +335,9 @@ function MagiaGoalApp() {
         </div>
       </header>
 
-      {activeTab === 'match' ? (
-        <main>
+      {/* Fixed-Viewport Zero-Scroll Main Stage */}
+      <main className="flex-1 min-h-0 overflow-hidden">
+        {activeTab === 'match' && (
           <HomeLauncher
             config={config}
             tournament={tournament}
@@ -344,48 +346,30 @@ function MagiaGoalApp() {
             onOpenTournamentTab={() => setActiveTab('tournament')}
             onOpenCustomizeTab={() => setActiveTab('customize')}
           />
-        </main>
-      ) : (
-        <>
-          <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
-            {activeTab === 'tournament' && (
-              <TournamentPanel
-                tournament={tournament}
-                config={config}
-                onPlayNextMatch={startTournamentMatch}
-                onResetTournament={handleResetTournament}
-                onOpenChampionCelebration={() => setShowChampionModal(true)}
-              />
-            )}
+        )}
 
-            {activeTab === 'customize' && (
-              <CustomizationPanel config={config} onChange={updateConfig} />
-            )}
+        {activeTab === 'tournament' && (
+          <TournamentPanel
+            tournament={tournament}
+            config={config}
+            onPlayNextMatch={startTournamentMatch}
+            onResetTournament={handleResetTournament}
+            onOpenChampionCelebration={() => setShowChampionModal(true)}
+          />
+        )}
 
-            {activeTab === 'scores' && (
-              <LeaderboardPanel
-                localMatches={localMatches}
-                config={config}
-                onClearHistory={handleClearHistory}
-              />
-            )}
-          </main>
+        {activeTab === 'customize' && (
+          <CustomizationPanel config={config} onChange={updateConfig} />
+        )}
 
-          <footer className="border-t border-white/10 py-5 text-center text-xs text-slate-500">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6">
-              <span>Magia Goal · Un videogioco sviluppato da Emma</span>
-              <button
-                type="button"
-                onClick={() => openSetupModal('mode', 'quick')}
-                className="inline-flex min-h-[40px] items-center gap-1.5 font-semibold text-pink-400 hover:text-pink-300"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                Configura Partita
-              </button>
-            </div>
-          </footer>
-        </>
-      )}
+        {activeTab === 'scores' && (
+          <LeaderboardPanel
+            localMatches={localMatches}
+            config={config}
+            onClearHistory={handleClearHistory}
+          />
+        )}
+      </main>
 
       <MatchSetupModal
         isOpen={setupModalOpen}

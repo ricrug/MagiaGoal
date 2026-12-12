@@ -39,6 +39,15 @@ export function isOrientationLockSupported(): boolean {
   return typeof orientation?.lock === 'function';
 }
 
+export function isCoarsePointerDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0
+  );
+}
+
 export async function lockLandscapeOrientation(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   const orientation = window.screen?.orientation as LockableScreenOrientation | undefined;
@@ -80,6 +89,55 @@ export async function enterFullscreen(): Promise<boolean> {
   }
   await lockLandscapeOrientation();
   return false;
+}
+
+/**
+ * Aggressively activates and maintains landscape orientation from app launch:
+ * - Attempts native screen.orientation.lock('landscape') immediately on startup
+ * - Re-locks on visibilitychange & fullscreenchange
+ * - On touch devices, upgrades the very first user gesture into fullscreen + landscape lock
+ *   (required by Android Chrome / WebViews to honor orientation lock outside installed PWA)
+ */
+export function initStartupLandscapeLock(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+
+  void lockLandscapeOrientation();
+
+  const handleVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      void lockLandscapeOrientation();
+    }
+  };
+
+  const handleFullscreenChange = () => {
+    if (isFullscreenActive()) {
+      void lockLandscapeOrientation();
+    }
+  };
+
+  const handleFirstGesture = () => {
+    if (isCoarsePointerDevice()) {
+      void enterFullscreen();
+    } else {
+      void lockLandscapeOrientation();
+    }
+  };
+
+  document.addEventListener('visibilitychange', handleVisibility);
+  document.addEventListener('fullscreenchange', handleFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+  window.addEventListener('pointerdown', handleFirstGesture, { once: true, passive: true });
+  window.addEventListener('touchstart', handleFirstGesture, { once: true, passive: true });
+
+  return () => {
+    document.removeEventListener('visibilitychange', handleVisibility);
+    document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+    window.removeEventListener('pointerdown', handleFirstGesture);
+    window.removeEventListener('touchstart', handleFirstGesture);
+  };
 }
 
 export async function exitFullscreen(): Promise<void> {

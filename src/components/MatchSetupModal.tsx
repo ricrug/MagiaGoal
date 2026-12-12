@@ -27,7 +27,7 @@ import { ROUND_LABELS } from '../data/tournamentData';
 import type { Faction, StadiumId, TeamCustomization, TournamentState } from '../types/game';
 import { CharacterSpriteCanvas } from './CharacterSpriteCanvas';
 
-export type SetupModalStep = 'mode' | 'team' | 'stadium';
+export type SetupModalStep = 'mode' | 'rules' | 'team' | 'stadium';
 export type SelectedGameMode = 'quick' | 'tournament';
 
 interface MatchSetupModalProps {
@@ -101,12 +101,14 @@ export function MatchSetupModal({
     selectedMode === 'tournament'
       ? [
           { id: 'mode', num: '01', label: 'Modalità' },
-          { id: 'team', num: '02', label: 'Squadra' },
+          { id: 'rules', num: '02', label: 'Regole' },
+          { id: 'team', num: '03', label: 'Squadra' },
         ]
       : [
           { id: 'mode', num: '01', label: 'Modalità' },
-          { id: 'team', num: '02', label: 'Squadra' },
-          { id: 'stadium', num: '03', label: 'Stadio' },
+          { id: 'rules', num: '02', label: 'Regole' },
+          { id: 'team', num: '03', label: 'Squadra' },
+          { id: 'stadium', num: '04', label: 'Stadio' },
         ];
 
   const handleFactionSwitch = (faction: Faction) => {
@@ -225,13 +227,20 @@ export function MatchSetupModal({
     onChangeConfig({ ...config, stadiumId: next.id });
   };
 
+  const currentStepIndex = steps.findIndex((s) => s.id === step);
+
   const handleBack = () => {
-    if (step === 'stadium') setStep('team');
-    else if (step === 'team') setStep('mode');
+    if (currentStepIndex > 0) {
+      setStep(steps[currentStepIndex - 1].id);
+    }
   };
 
   const handlePrimaryNext = () => {
     if (step === 'mode') {
+      setStep('rules');
+      return;
+    }
+    if (step === 'rules') {
       setStep('team');
       return;
     }
@@ -246,11 +255,9 @@ export function MatchSetupModal({
     onStartQuickMatch();
   };
 
-  const currentStepIndex = steps.findIndex((s) => s.id === step);
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04050d]/82 p-2 backdrop-blur-md sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04050d]/85 p-2 backdrop-blur-md sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Configura Partita"
@@ -258,15 +265,15 @@ export function MatchSetupModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[95dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#0d1022] shadow-2xl shadow-black/60">
-        {/* Compact Modal Header with Stepper */}
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#090b18] px-3 py-2 sm:px-5 sm:py-3">
-          <div className="flex min-w-0 items-center gap-2">
+      <div className="flex h-[94dvh] max-h-[580px] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#0d1022] shadow-2xl shadow-black/65">
+        {/* Compact Modal Header (Zero Wrapping, >= 44px Touch Controls) */}
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#090b18] px-2.5 sm:h-14 sm:px-5">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             {currentStepIndex > 0 && (
               <button
                 type="button"
                 onClick={handleBack}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
                 aria-label="Passo precedente"
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -275,19 +282,19 @@ export function MatchSetupModal({
 
             <nav
               aria-label="Passaggi selezione"
-              className="flex items-center gap-1.5 overflow-x-auto sm:gap-2.5"
+              className="flex items-center gap-1 sm:gap-2"
             >
               {steps.map((s, idx) => {
                 const isActive = s.id === step;
                 const isDone = idx < currentStepIndex;
                 return (
-                  <div key={s.id} className="flex items-center gap-1.5 sm:gap-2">
+                  <div key={s.id} className="flex items-center gap-1 sm:gap-1.5">
                     <button
                       type="button"
                       onClick={() => setStep(s.id)}
-                      className={`flex min-h-[40px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors sm:text-sm ${
+                      className={`flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors sm:px-2.5 sm:text-sm ${
                         isActive
-                          ? 'bg-pink-600/20 text-white'
+                          ? 'bg-pink-600/22 text-white'
                           : isDone
                           ? 'text-pink-300 hover:text-white'
                           : 'text-slate-400 hover:text-slate-200'
@@ -308,34 +315,34 @@ export function MatchSetupModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
             aria-label="Chiudi"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
-        {/* Scrollable Modal Body */}
-        <div className="flex-1 overflow-y-auto px-3.5 py-3 sm:px-6 sm:py-5">
+        {/* Zero-Scroll Body Stage (fits 100% inside viewport without vertical scrolling) */}
+        <div className="flex flex-1 min-h-0 flex-col overflow-hidden px-3 py-2.5 sm:px-5 sm:py-4">
           {/* STEP 1: MODALITÀ DI GIOCO */}
           {step === 'mode' && (
-            <div className="space-y-4">
-              <div>
-                <h2 className="font-display text-lg font-bold text-white sm:text-2xl">
+            <div className="flex flex-1 min-h-0 flex-col gap-2.5 sm:gap-4">
+              <div className="shrink-0">
+                <h2 className="font-display text-base font-bold text-white sm:text-xl">
                   Scegli la modalità di gioco
                 </h2>
-                <p className="mt-0.5 text-xs text-slate-400 sm:text-sm">
-                  Gioca una partita veloce scegliendo lo stadio oppure affronta il torneo a 16
-                  squadre con stadi casuali.
+                <p className="text-[11px] text-slate-400 sm:text-xs">
+                  Partita singola con scelta dello stadio oppure Torneo a 16 squadre con stadi
+                  sorteggiati casualmente ad ogni turno.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+              <div className="grid flex-1 min-h-0 grid-cols-2 gap-3 sm:gap-4">
                 {/* Partita Rapida */}
                 <button
                   type="button"
                   onClick={() => setSelectedMode('quick')}
-                  className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors sm:p-5 ${
+                  className={`flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors sm:p-5 ${
                     selectedMode === 'quick'
                       ? 'border-pink-500 bg-[#171936]'
                       : 'border-white/10 bg-[#111328] hover:border-white/25'
@@ -352,24 +359,31 @@ export function MatchSetupModal({
                         </span>
                       )}
                     </div>
-                    <h3 className="font-display mt-3 text-base font-bold text-white sm:text-lg">
+                    <h3 className="font-display mt-2.5 text-base font-bold text-white sm:text-xl">
                       Partita Rapida
                     </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                      Sfida immediata in amichevole: selezioni la tua squadra, il formato e lo
-                      stadio fluttuante che preferisci.
+                    <p className="mt-1 text-xs leading-snug text-slate-300 sm:text-sm sm:leading-relaxed">
+                      Sfida immediata in amichevole: imposti formato, squadra e scegli lo stadio
+                      fluttuante che preferisci.
                     </p>
                   </div>
-                  <p className="mt-3 border-t border-white/10 pt-2.5 text-[11px] font-medium text-slate-400">
-                    Stadio a scelta · Difficoltà e durata personalizzabili
+                  <p className="border-t border-white/10 pt-2 text-[11px] font-medium text-slate-400">
+                    4 passaggi · Stadio a scelta
                   </p>
                 </button>
 
                 {/* Torneo 16 Squadre */}
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedMode('tournament')}
-                  className={`group flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors sm:p-5 ${
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedMode('tournament');
+                    }
+                  }}
+                  className={`flex cursor-pointer flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors sm:p-5 ${
                     selectedMode === 'tournament'
                       ? 'border-amber-400 bg-[#191834]'
                       : 'border-white/10 bg-[#111328] hover:border-white/25'
@@ -386,43 +400,121 @@ export function MatchSetupModal({
                         </span>
                       )}
                     </div>
-                    <h3 className="font-display mt-3 text-base font-bold text-white sm:text-lg">
+                    <h3 className="font-display mt-2.5 text-base font-bold text-white sm:text-xl">
                       Torneo Coppa delle Stelle
                     </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                      16 squadre ad eliminazione diretta dagli Ottavi alla Finale con difficoltà
-                      crescente e Golden Goal.
+                    <p className="mt-1 text-xs leading-snug text-slate-300 sm:text-sm sm:leading-relaxed">
+                      16 squadre ad eliminazione diretta (Ottavi → Finale) con difficoltà crescente
+                      e stadi casuali ad ogni partita.
                     </p>
                   </div>
-                  <p className="mt-3 border-t border-white/10 pt-2.5 text-[11px] font-medium text-amber-300">
-                    Stadi casuali ad ogni turno · {tournament.championshipsWon}{' '}
-                    {tournament.championshipsWon === 1 ? 'coppa vinta' : 'coppe vinte'}
-                  </p>
-                </button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
+                    <span className="text-[11px] font-medium text-amber-300">
+                      Stadi casuali · {tournament.championshipsWon}{' '}
+                      {tournament.championshipsWon === 1 ? 'coppa' : 'coppe'}
+                    </span>
+
+                    {selectedMode === 'tournament' && tournament.status === 'active' && (
+                      <div
+                        className="flex items-center gap-1 rounded-lg bg-[#080914] p-0.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setStartFreshTournament(false)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            !startFreshTournament
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          Continua ({ROUND_LABELS[tournament.currentRound]})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStartFreshTournament(true)}
+                          className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            startFreshTournament
+                              ? 'bg-pink-600 text-white'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Nuovo
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2: REGOLE & FORMATO */}
+          {step === 'rules' && (
+            <div className="flex flex-1 min-h-0 flex-col gap-2.5 sm:gap-4">
+              <div className="shrink-0">
+                <h2 className="font-display text-base font-bold text-white sm:text-xl">
+                  Imposta formato e difficoltà
+                </h2>
+                <p className="text-[11px] text-slate-400 sm:text-xs">
+                  {selectedMode === 'tournament'
+                    ? 'Scegli il numero di giocatrici, la durata e la difficoltà di partenza (che aumenterà turno dopo turno).'
+                    : 'Scegli numero di giocatrici in campo, livello avversario e durata della partita.'}
+                </p>
               </div>
 
-              {/* Compact Rules Strip (fits comfortably on mobile landscape) */}
-              <div className="grid grid-cols-1 gap-3 border-t border-white/10 pt-3.5 sm:grid-cols-2">
-                <div>
-                  <p className="mb-2 text-xs font-medium text-slate-400">
-                    {selectedMode === 'tournament'
-                      ? 'Difficoltà base IA (cresce ad ogni turno)'
-                      : 'Livello IA Avversaria'}
+              <div className="grid flex-1 min-h-0 grid-cols-3 gap-2.5 sm:gap-4">
+                {/* Column 1: Team Size */}
+                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#111328] p-3 sm:p-4">
+                  <p className="font-display text-xs font-bold text-white sm:text-sm">
+                    Formato Squadra
                   </p>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="mt-2 grid flex-1 grid-rows-2 gap-2">
+                    {([3, 6] as const).map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => handleTeamSizeChange(sz)}
+                        className={`flex flex-col items-center justify-center rounded-xl border px-2 text-center transition-colors ${
+                          config.teamSize === sz
+                            ? 'border-cyan-400 bg-cyan-500/18 text-white'
+                            : 'border-white/10 bg-[#080914] text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        <span className="font-display text-base font-extrabold sm:text-lg">
+                          {sz} vs {sz}
+                        </span>
+                        <span className="text-[10px] text-slate-400 sm:text-[11px]">
+                          {sz === 3 ? 'Ritmo veloce arcade' : 'Formazione completa'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Column 2: AI Difficulty */}
+                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#111328] p-3 sm:p-4">
+                  <p className="font-display text-xs font-bold text-white sm:text-sm">
+                    Difficoltà IA
+                  </p>
+                  <div className="mt-2 grid flex-1 grid-rows-3 gap-1.5 sm:gap-2">
                     {DIFFICULTIES.map((diff) => (
                       <button
                         key={diff.id}
                         type="button"
                         onClick={() => onChangeConfig({ ...config, difficulty: diff.id })}
-                        className={`flex min-h-[44px] flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-colors ${
+                        className={`flex items-center justify-between rounded-xl border px-2.5 text-left transition-colors sm:px-3 ${
                           config.difficulty === diff.id
-                            ? 'border-pink-400 bg-pink-500/15 text-white'
+                            ? 'border-pink-400 bg-pink-500/18 text-white'
                             : 'border-white/10 bg-[#080914] text-slate-300 hover:border-white/25'
                         }`}
                       >
-                        <span className="text-xs font-semibold leading-tight">{diff.label}</span>
-                        <span className="font-mono-nums text-[10px] text-amber-300">
+                        <span className="truncate text-xs font-semibold sm:text-sm">
+                          {diff.label}
+                        </span>
+                        <span className="font-mono-nums shrink-0 text-[11px] font-bold text-amber-300">
                           x{diff.multiplier}
                         </span>
                       </button>
@@ -430,140 +522,84 @@ export function MatchSetupModal({
                   </div>
                 </div>
 
-                <div>
-                  <p className="mb-2 text-xs font-medium text-slate-400">Durata Partita</p>
-                  <div className="grid grid-cols-3 gap-1.5">
+                {/* Column 3: Duration */}
+                <div className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#111328] p-3 sm:p-4">
+                  <p className="font-display text-xs font-bold text-white sm:text-sm">
+                    Durata Partita
+                  </p>
+                  <div className="mt-2 grid flex-1 grid-rows-3 gap-1.5 sm:gap-2">
                     {([90, 120, 180] as const).map((sec) => (
                       <button
                         key={sec}
                         type="button"
                         onClick={() => onChangeConfig({ ...config, durationSec: sec })}
-                        className={`flex min-h-[44px] items-center justify-center rounded-xl border px-2 text-xs font-semibold transition-colors ${
+                        className={`flex items-center justify-between rounded-xl border px-2.5 transition-colors sm:px-3 ${
                           config.durationSec === sec
-                            ? 'border-pink-400 bg-pink-500/15 text-white'
+                            ? 'border-pink-400 bg-pink-500/18 text-white'
                             : 'border-white/10 bg-[#080914] text-slate-300 hover:border-white/25'
                         }`}
                       >
-                        <span className="font-mono-nums">
+                        <span className="font-mono-nums text-xs font-bold sm:text-sm">
                           {Math.floor(sec / 60)}:{(sec % 60).toString().padStart(2, '0')}
+                        </span>
+                        <span className="text-[10px] text-slate-400 sm:text-[11px]">
+                          {sec === 90 ? 'Lampo' : sec === 120 ? 'Standard' : 'Lunga'}
                         </span>
                       </button>
                     ))}
                   </div>
                 </div>
               </div>
-
-              {/* Active Tournament Continue vs Restart Toggle */}
-              {selectedMode === 'tournament' && tournament.status === 'active' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/8 px-3.5 py-2.5 text-xs">
-                  <div className="text-slate-200">
-                    Torneo in corso:{' '}
-                    <span className="font-semibold text-amber-300">
-                      {ROUND_LABELS[tournament.currentRound]}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 rounded-lg bg-[#080914] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setStartFreshTournament(false)}
-                      className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors ${
-                        !startFreshTournament
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      Continua
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setStartFreshTournament(true)}
-                      className={`flex min-h-[36px] items-center gap-1 rounded-md px-3 text-xs font-semibold transition-colors ${
-                        startFreshTournament
-                          ? 'bg-pink-600 text-white'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      Nuovo
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
-          {/* STEP 2: SQUADRA E FORMAZIONE */}
+          {/* STEP 3: SQUADRA E CAPITANO (6-tile 3x2 grid — ZERO scrolling!) */}
           {step === 'team' && (
-            <div className="space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-white sm:text-2xl">
-                    Scegli la tua squadra
+            <div className="flex flex-1 min-h-0 flex-col gap-2 sm:gap-3">
+              <div className="flex shrink-0 items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-display truncate text-sm font-bold text-white sm:text-lg">
+                    Scegli fazione e capitano ({config.teamSize} vs {config.teamSize})
                   </h2>
-                  <p className="text-xs text-slate-400">
-                    {config.teamSize === 6
-                      ? 'Formazione completa a 6 giocatrici · Seleziona il capitano titolare'
-                      : 'Seleziona il capitano e due compagne titolari'}
-                  </p>
+                  {selectedMode === 'tournament' && (
+                    <p className="flex items-center gap-1.5 text-[11px] text-amber-300">
+                      <Shuffle className="h-3 w-3 shrink-0" />
+                      <span className="truncate">
+                        Stadio casuale sorteggiato automaticamente ad ogni turno
+                      </span>
+                    </p>
+                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Faction Segmented Control */}
-                  <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#080914] p-1">
-                    <button
-                      type="button"
-                      onClick={() => handleFactionSwitch('fairies')}
-                      className={`min-h-[40px] rounded-lg px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                        config.faction === 'fairies'
-                          ? 'bg-pink-600 text-white'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {fairiesLabel}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleFactionSwitch('witches')}
-                      className={`min-h-[40px] rounded-lg px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                        config.faction === 'witches'
-                          ? 'bg-purple-600 text-white'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {witchesLabel}
-                    </button>
-                  </div>
-
-                  {/* Team Size Segmented Control */}
-                  <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#080914] p-1">
-                    <button
-                      type="button"
-                      onClick={() => handleTeamSizeChange(3)}
-                      className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
-                        config.teamSize === 3
-                          ? 'bg-cyan-600 text-white'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      3 vs 3
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTeamSizeChange(6)}
-                      className={`min-h-[40px] rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
-                        config.teamSize === 6
-                          ? 'bg-cyan-600 text-white'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      6 vs 6
-                    </button>
-                  </div>
+                {/* Faction Segmented Toggle */}
+                <div className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-[#080914] p-1">
+                  <button
+                    type="button"
+                    onClick={() => handleFactionSwitch('fairies')}
+                    className={`h-9 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                      config.faction === 'fairies'
+                        ? 'bg-pink-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {fairiesLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleFactionSwitch('witches')}
+                    className={`h-9 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                      config.faction === 'witches'
+                        ? 'bg-purple-600 text-white'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {witchesLabel}
+                  </button>
                 </div>
               </div>
 
-              {/* Compact Roster Grid */}
-              <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-3">
+              {/* 3x2 Fixed-Height Roster Grid (All 6 characters visible simultaneously!) */}
+              <div className="grid flex-1 min-h-0 grid-cols-3 grid-rows-2 gap-2 sm:gap-2.5">
                 {roster.map((char) => {
                   const isCaptain = config.captainId === char.id;
                   const inSquad = config.squadIds.includes(char.id);
@@ -576,7 +612,7 @@ export function MatchSetupModal({
                   return (
                     <div
                       key={char.id}
-                      className={`flex flex-col justify-between rounded-xl border p-2.5 transition-colors sm:p-3 ${
+                      className={`flex min-h-0 flex-col justify-between rounded-xl border p-2 transition-colors sm:p-2.5 ${
                         isCaptain
                           ? 'border-pink-400 bg-[#171936]'
                           : inSquad
@@ -584,7 +620,7 @@ export function MatchSetupModal({
                           : 'border-white/10 bg-[#111328] hover:border-white/25'
                       }`}
                     >
-                      <div className="flex items-start gap-2.5">
+                      <div className="flex min-h-0 items-center gap-2">
                         <div className="shrink-0 rounded-lg border border-white/10 bg-[#080914] p-0.5">
                           <CharacterSpriteCanvas
                             character={char}
@@ -592,7 +628,7 @@ export function MatchSetupModal({
                             kitSecondary={config.kitSecondary}
                             wingStyle={config.wingStyle}
                             frameIdx={isCaptain ? 4 : 0}
-                            size={56}
+                            size={44}
                           />
                         </div>
 
@@ -610,12 +646,12 @@ export function MatchSetupModal({
                                   if (e.key === 'Escape') setEditingCharId(null);
                                 }}
                                 placeholder={char.name}
-                                className="h-8 min-w-0 flex-1 rounded-lg border border-pink-400 bg-[#080914] px-2 text-xs font-semibold text-white outline-none"
+                                className="h-7 min-w-0 flex-1 rounded-md border border-pink-400 bg-[#080914] px-1.5 text-xs font-semibold text-white outline-none"
                               />
                               <button
                                 type="button"
                                 onClick={() => commitCharacterRename(char.id)}
-                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-pink-600 text-white"
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-pink-600 text-white"
                                 aria-label="Salva nome"
                               >
                                 <Check className="h-3.5 w-3.5" />
@@ -623,99 +659,88 @@ export function MatchSetupModal({
                             </div>
                           ) : (
                             <div className="flex items-center justify-between gap-1">
-                              <div className="flex min-w-0 items-center gap-1">
-                                <h3 className="font-display truncate text-sm font-bold text-white">
-                                  {displayName}
-                                </h3>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingCharId(char.id);
-                                    setCharNameDraft(displayName);
-                                  }}
-                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
-                                  aria-label={`Rinomina ${displayName}`}
-                                >
-                                  <Pencil className="h-3 w-3" />
-                                </button>
-                              </div>
+                              <h3 className="font-display truncate text-xs font-bold text-white sm:text-sm">
+                                {displayName}
+                              </h3>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingCharId(char.id);
+                                  setCharNameDraft(displayName);
+                                }}
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-white/10 hover:text-white"
+                                aria-label={`Rinomina ${displayName}`}
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
                             </div>
                           )}
-                          <p className="truncate text-[11px] text-pink-300">{char.powerName}</p>
-                          <p className="font-mono-nums mt-0.5 text-[10px] text-slate-400">
+                          <p className="truncate text-[10px] text-pink-300 sm:text-[11px]">
+                            {char.powerName}
+                          </p>
+                          <p className="font-mono-nums truncate text-[9px] text-slate-400 sm:text-[10px]">
                             {char.role} · V{char.stats.speed} T{char.stats.shot} M{char.stats.magic}
                           </p>
                         </div>
                       </div>
 
-                      <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-white/10 pt-2">
+                      <div className="mt-1 flex items-center justify-end gap-1 border-t border-white/8 pt-1">
                         {!isCaptain && config.teamSize === 3 && (
                           <button
                             type="button"
                             onClick={() => handleToggleTeammate(char.id)}
-                            className={`min-h-[36px] rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
+                            className={`h-7 rounded-lg border px-2 text-[10px] font-medium transition-colors sm:h-8 sm:text-[11px] ${
                               inSquad
-                                ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                                ? 'border-cyan-400/50 bg-cyan-500/18 text-cyan-200'
                                 : 'border-white/15 bg-white/5 text-slate-300 hover:text-white'
                             }`}
                           >
-                            {inSquad ? 'Titolare' : 'Aggiungi'}
+                            {inSquad ? 'Titolare' : '+ Rosa'}
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => handleSelectCharacter(char.id)}
-                          className={`min-h-[36px] rounded-lg px-3 text-[11px] font-semibold transition-colors ${
+                          className={`h-7 rounded-lg px-2.5 text-[10px] font-semibold transition-colors sm:h-8 sm:text-[11px] ${
                             isCaptain
                               ? 'bg-pink-600 text-white'
                               : 'border border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
                           }`}
                         >
-                          {isCaptain ? 'Capitano' : 'Capitano?'}
+                          {isCaptain ? 'Capitano' : 'Capitano'}
                         </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
-
-              {selectedMode === 'tournament' && (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-400/20 bg-amber-500/8 px-3.5 py-2.5 text-xs text-amber-200">
-                  <div className="flex items-center gap-2">
-                    <Shuffle className="h-4 w-4 shrink-0 text-amber-300" />
-                    <span>
-                      Nel Torneo lo stadio viene sorteggiato casualmente ad ogni turno per
-                      rendere ogni sfida una sorpresa.
-                    </span>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
-          {/* STEP 3: STADIO (PARTITA RAPIDA) */}
+          {/* STEP 4: STADIO FLUTTUANTE (8-tile 4x2 grid — ZERO scrolling!) */}
           {step === 'stadium' && selectedMode === 'quick' && (
-            <div className="space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-white sm:text-2xl">
+            <div className="flex flex-1 min-h-0 flex-col gap-2 sm:gap-3">
+              <div className="flex shrink-0 items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-display truncate text-sm font-bold text-white sm:text-lg">
                     Scegli lo stadio fluttuante
                   </h2>
-                  <p className="text-xs text-slate-400">
-                    Ogni arena cambia illuminazione, gravità del pallone e velocità di gioco.
+                  <p className="truncate text-[11px] text-slate-400">
+                    Tutte le 8 arene in una schermata · Gravità e velocità della sfera uniche
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={pickRandomQuickStadium}
-                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/10"
+                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/10"
                 >
                   <Shuffle className="h-3.5 w-3.5 text-pink-400" />
-                  <span>Stadio Casuale</span>
+                  <span>Casuale</span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+              {/* 4x2 Fixed-Height Stadium Gallery (All 8 stadiums visible with ZERO scroll!) */}
+              <div className="grid flex-1 min-h-0 grid-cols-4 grid-rows-2 gap-2 sm:gap-2.5">
                 {STADIUMS.map((stadium) => {
                   const selected = config.stadiumId === stadium.id;
                   const displayName = getStadiumDisplayName(
@@ -727,101 +752,93 @@ export function MatchSetupModal({
                   return (
                     <div
                       key={stadium.id}
-                      className={`group flex flex-col overflow-hidden rounded-xl border text-left transition-colors ${
+                      onClick={() => {
+                        if (!isEditing) onChangeConfig({ ...config, stadiumId: stadium.id });
+                      }}
+                      className={`group relative flex cursor-pointer flex-col justify-end overflow-hidden rounded-xl border text-left transition-colors ${
                         selected
-                          ? 'border-pink-400 bg-[#171936]'
-                          : 'border-white/10 bg-[#111328] hover:border-white/25'
+                          ? 'border-pink-400 ring-1 ring-pink-400/70'
+                          : 'border-white/12 hover:border-white/30'
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => onChangeConfig({ ...config, stadiumId: stadium.id })}
-                        className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-indigo-950 to-slate-900 text-left"
-                      >
-                        {!failedImages[stadium.id] && (
-                          <img
-                            src={stadium.previewImage}
-                            alt={displayName}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setFailedImages((prev) => ({ ...prev, [stadium.id]: true }))
-                            }
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                          />
-                        )}
+                      {!failedImages[stadium.id] ? (
+                        <img
+                          src={stadium.previewImage}
+                          alt={displayName}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImages((prev) => ({ ...prev, [stadium.id]: true }))
+                          }
+                          className="absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      ) : (
+                        <div className="absolute inset-0 bg-gradient-to-br from-indigo-950 to-slate-900" />
+                      )}
+
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#060814] via-[#060814]/55 to-transparent" />
+
+                      {/* Top controls */}
+                      <div className="relative z-10 flex items-start justify-between p-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingStadiumId(stadium.id);
+                            setStadiumNameDraft(displayName);
+                          }}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#080914]/70 text-slate-300 backdrop-blur-sm hover:bg-[#080914] hover:text-white"
+                          aria-label={`Rinomina ${displayName}`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+
                         {selected && (
-                          <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-pink-600 text-white shadow">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-pink-600 text-white shadow">
                             <Check className="h-3.5 w-3.5" />
                           </span>
                         )}
-                      </button>
+                      </div>
 
-                      <div className="flex flex-1 flex-col justify-between p-2.5">
-                        <div>
-                          {isEditing ? (
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="text"
-                                maxLength={28}
-                                autoFocus
-                                value={stadiumNameDraft}
-                                onChange={(e) => setStadiumNameDraft(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') commitStadiumRename(stadium.id);
-                                  if (e.key === 'Escape') setEditingStadiumId(null);
-                                }}
-                                placeholder={stadium.name}
-                                className="h-8 min-w-0 flex-1 rounded-lg border border-pink-400 bg-[#080914] px-2 text-xs font-semibold text-white outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => commitStadiumRename(stadium.id)}
-                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-pink-600 text-white"
-                                aria-label="Salva nome stadio"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-between gap-1">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onChangeConfig({ ...config, stadiumId: stadium.id })
-                                }
-                                className="font-display truncate text-left text-xs font-bold text-white sm:text-sm"
-                              >
-                                {displayName}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingStadiumId(stadium.id);
-                                  setStadiumNameDraft(displayName);
-                                }}
-                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
-                                aria-label={`Rinomina ${displayName}`}
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                            </div>
-                          )}
-                          <p className="truncate text-[11px] text-slate-400">{stadium.subtitle}</p>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => onChangeConfig({ ...config, stadiumId: stadium.id })}
-                          className="font-mono-nums mt-2 flex items-center justify-between border-t border-white/10 pt-1.5 text-[10px] text-slate-300"
-                        >
-                          <span>
-                            G {Math.round(stadium.gravityScale * 100)}% · V{' '}
-                            {Math.round(stadium.ballSpeedBonus * 100)}%
-                          </span>
-                          <span className={selected ? 'font-semibold text-pink-300' : 'text-slate-400'}>
-                            {selected ? 'Attivo' : 'Scegli'}
-                          </span>
-                        </button>
+                      {/* Bottom stadium title & metrics */}
+                      <div className="relative z-10 mt-auto p-2 pt-0">
+                        {isEditing ? (
+                          <div
+                            className="flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              maxLength={28}
+                              autoFocus
+                              value={stadiumNameDraft}
+                              onChange={(e) => setStadiumNameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitStadiumRename(stadium.id);
+                                if (e.key === 'Escape') setEditingStadiumId(null);
+                              }}
+                              placeholder={stadium.name}
+                              className="h-7 min-w-0 flex-1 rounded-md border border-pink-400 bg-[#080914]/95 px-1.5 text-[11px] font-semibold text-white outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => commitStadiumRename(stadium.id)}
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-pink-600 text-white"
+                              aria-label="Salva nome stadio"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="font-display truncate text-xs font-bold text-white sm:text-sm">
+                              {displayName}
+                            </p>
+                            <p className="font-mono-nums truncate text-[10px] text-slate-300">
+                              G {Math.round(stadium.gravityScale * 100)}% · V{' '}
+                              {Math.round(stadium.ballSpeedBonus * 100)}%
+                            </p>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -832,49 +849,55 @@ export function MatchSetupModal({
         </div>
 
         {/* Sticky Modal Footer */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-t border-white/10 bg-[#090b18] px-3.5 py-2.5 sm:px-6 sm:py-3.5">
-          <div className="hidden min-w-0 items-center gap-1.5 text-xs text-slate-300 sm:flex">
-            <span className="font-semibold text-white">
-              {selectedMode === 'tournament' ? 'Torneo 16 Squadre' : 'Partita Rapida'}
+        <footer className="flex h-13 shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-[#090b18] px-3 sm:h-15 sm:px-5">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-300 sm:text-xs">
+            <span className="font-semibold text-white whitespace-nowrap">
+              {selectedMode === 'tournament' ? 'Torneo' : 'Amichevole'}
             </span>
             <span className="text-slate-600">·</span>
             <span className="truncate">
               {activeFactionLabel} {config.teamSize}v{config.teamSize}
             </span>
-            <span className="text-slate-600">·</span>
-            <span className="truncate text-slate-400">
+            <span className="hidden text-slate-600 sm:inline">·</span>
+            <span className="hidden truncate text-slate-400 sm:inline">
               {selectedMode === 'tournament'
                 ? 'Stadio Casuale'
                 : `${activeCaptainName} · ${getStadiumById(config.stadiumId) ? activeStadiumName : ''}`}
             </span>
           </div>
 
-          <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+          <div className="flex shrink-0 items-center gap-2">
             {step === 'team' && selectedMode === 'tournament' && (
               <button
                 type="button"
                 onClick={() => onOpenTournamentBracket(startFreshTournament)}
-                className="flex h-11 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-xs font-semibold text-slate-100 whitespace-nowrap transition-colors hover:bg-white/10 sm:h-12 sm:text-sm"
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-semibold text-slate-100 whitespace-nowrap transition-colors hover:bg-white/10 sm:h-11 sm:px-4"
               >
-                <Trophy className="h-4 w-4 text-amber-300" />
-                <span>Vedi Tabellone</span>
+                <Trophy className="h-3.5 w-3.5 text-amber-300" />
+                <span>Tabellone</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={handlePrimaryNext}
-              className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-pink-600 px-5 text-xs font-bold text-white shadow-lg shadow-pink-600/25 whitespace-nowrap transition-colors hover:bg-pink-500 active:scale-[0.98] sm:h-12 sm:flex-none sm:px-6 sm:text-sm"
+              className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-pink-600 px-4 text-xs font-bold text-white shadow-lg shadow-pink-600/25 whitespace-nowrap transition-colors hover:bg-pink-500 active:scale-[0.98] sm:h-11 sm:px-5 sm:text-sm"
             >
               {step === 'mode' && (
                 <>
-                  <span>Scegli Squadra</span>
+                  <span>Regole</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+              {step === 'rules' && (
+                <>
+                  <span>Squadra</span>
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
               {step === 'team' && selectedMode === 'quick' && (
                 <>
-                  <span>Scegli Stadio</span>
+                  <span>Stadio</span>
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}

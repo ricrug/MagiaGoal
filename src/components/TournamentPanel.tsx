@@ -1,4 +1,5 @@
-import { Award, Crown, Play, RotateCcw, Shield, Sparkles, Trophy } from 'lucide-react';
+import { Award, Crown, Play, RotateCcw, Shield, Shuffle, Sparkles, Trophy } from 'lucide-react';
+import { useState } from 'react';
 import { getStadiumById, getStadiumDisplayName } from '../data/gameData';
 import {
   getOpponentForFixture,
@@ -38,28 +39,28 @@ function FixtureCard({
     <div
       className={`rounded-xl border transition-colors ${
         isNextPlayerMatch
-          ? 'border-amber-400/80 bg-[#181b38] shadow-lg shadow-amber-500/10'
+          ? 'border-amber-400/80 bg-[#181b38]'
           : 'border-white/10 bg-[#111328]'
       }`}
     >
       {rows.map((row, idx) => {
         const isPlayer = row.team?.id === PLAYER_TOURNAMENT_TEAM_ID;
         const isWinner = row.team && fixture.winnerId === row.team.id;
-        const isEliminated = Boolean(fixture.winnerId && row.team && fixture.winnerId !== row.team.id);
+        const isEliminated = Boolean(
+          fixture.winnerId && row.team && fixture.winnerId !== row.team.id,
+        );
 
         return (
           <div
             key={idx}
-            className={`flex items-center justify-between gap-2 px-3 py-2 text-xs ${
+            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] sm:text-xs ${
               idx === 0 ? 'border-b border-white/8' : ''
             } ${isPlayer ? 'bg-pink-500/10' : ''} ${isEliminated ? 'opacity-50' : ''}`}
           >
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-xs border border-white/25"
-                style={{
-                  backgroundColor: row.team?.kitPrimary ?? '#334155',
-                }}
+                style={{ backgroundColor: row.team?.kitPrimary ?? '#334155' }}
               />
               <span
                 className={`truncate ${
@@ -78,12 +79,12 @@ function FixtureCard({
 
             <div className="flex shrink-0 items-center gap-1">
               {fixture.decidedByGoldenGoal && isWinner && (
-                <span className="text-[10px] font-bold text-amber-300" title="Golden Goal">
+                <span className="text-[9px] font-bold text-amber-300" title="Golden Goal">
                   GG
                 </span>
               )}
               <span
-                className={`font-mono-nums min-w-[18px] text-right font-bold ${
+                className={`font-mono-nums min-w-[16px] text-right font-bold ${
                   isWinner ? 'text-amber-300' : 'text-slate-400'
                 }`}
               >
@@ -104,6 +105,9 @@ export function TournamentPanel({
   onResetTournament,
   onOpenChampionCelebration,
 }: TournamentPanelProps) {
+  const [view, setView] = useState<'overview' | 'bracket'>('overview');
+  const [bracketRound, setBracketRound] = useState<0 | 1 | 2 | 3>(tournament.currentRound);
+
   const nextFixture = getPlayerCurrentFixture(tournament);
   const nextOpponent = nextFixture ? getOpponentForFixture(tournament, nextFixture) : null;
   const playerTeam = tournament.teams[PLAYER_TOURNAMENT_TEAM_ID];
@@ -113,84 +117,77 @@ export function TournamentPanel({
     : '';
 
   const rounds: Array<0 | 1 | 2 | 3> = [0, 1, 2, 3];
+  const activeRoundFixtures = tournament.fixtures
+    .filter((f) => f.round === bracketRound)
+    .sort((a, b) => a.slot - b.slot);
 
   return (
-    <div className="space-y-8">
-      {/* Header + Hero Action Banner */}
-      <section className="rounded-2xl border border-white/10 bg-[#111328] p-6 sm:p-8">
-        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-amber-300 uppercase">
-              <Trophy className="h-4 w-4" />
-              <span>Torneo a Eliminazione Diretta · 16 Squadre</span>
-              {tournament.championshipsWon > 0 && (
-                <>
-                  <span className="text-slate-500">·</span>
-                  <span className="font-mono-nums text-pink-300">
-                    {tournament.championshipsWon}{' '}
-                    {tournament.championshipsWon === 1 ? 'Coppa Vinta' : 'Coppe Vinte'}
-                  </span>
-                </>
-              )}
-            </div>
-
-            <h1 className="font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-              {tournament.name}
-            </h1>
-
-            <p className="max-w-2xl text-sm text-slate-300">
-              {tournament.status === 'won'
-                ? 'Hai trionfato in finale sollevando la Coppa delle Stelle! Rivedi la cerimonia o inizia una nuova edizione.'
-                : tournament.status === 'eliminated'
-                ? `Cammino concluso agli ${ROUND_LABELS[tournament.currentRound]}. Riavvia il tabellone per tentare subito una nuova scalata.`
-                : 'Supera Ottavi, Quarti, Semifinale e Finale in gara secca con Golden Goal in caso di parità.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {tournament.status === 'active' && nextFixture && (
-              <button
-                type="button"
-                onClick={onPlayNextMatch}
-                className="flex h-12 items-center gap-2.5 rounded-xl bg-pink-600 px-6 text-sm font-bold text-white shadow-lg shadow-pink-600/25 hover:bg-pink-500"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>Gioca {ROUND_LABELS[tournament.currentRound]}</span>
-              </button>
-            )}
-
-            {tournament.status === 'won' && (
-              <button
-                type="button"
-                onClick={onOpenChampionCelebration}
-                className="flex h-12 items-center gap-2.5 rounded-xl bg-amber-500 px-6 text-sm font-bold text-slate-950 shadow-lg shadow-amber-500/25 hover:bg-amber-400"
-              >
-                <Crown className="h-4 w-4" />
-                <span>Celebra la Coppa</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onResetTournament}
-              className="flex h-12 items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 text-sm font-semibold text-slate-200 hover:bg-white/10"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>Nuovo Torneo</span>
-            </button>
-          </div>
+    <div className="mx-auto flex h-full w-full max-w-7xl flex-col overflow-hidden px-4 py-3 sm:px-6 sm:py-4">
+      {/* Top Sub-Navigation Bar */}
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-white/10 pb-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Trophy className="h-4 w-4 shrink-0 text-amber-300" />
+          <h1 className="font-display truncate text-base font-extrabold text-white sm:text-xl">
+            {tournament.name}
+          </h1>
+          <span className="hidden text-xs text-slate-400 sm:inline">
+            · 16 Squadre · Stadi Casuali
+          </span>
         </div>
 
-        {/* Next Match Spotlight Card */}
-        {tournament.status === 'active' && nextFixture && nextOpponent && nextStadium && (
-          <div className="mt-6 grid gap-4 rounded-xl border border-white/10 bg-[#0b0d1c] p-4 sm:p-5 lg:grid-cols-[1.4fr_1fr]">
-            <div className="flex flex-col justify-between gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-400">
-                <div className="flex items-center gap-2">
-                  <span className="text-amber-300">{ROUND_LABELS[tournament.currentRound]}</span>
-                  <span>·</span>
-                  <span>{ROUND_INTENSITY_META[tournament.currentRound].label}</span>
-                </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#111328] p-1">
+            <button
+              type="button"
+              onClick={() => setView('overview')}
+              className={`h-8 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                view === 'overview'
+                  ? 'bg-pink-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Prossima Sfida
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBracketRound(tournament.currentRound);
+                setView('bracket');
+              }}
+              className={`h-8 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                view === 'bracket'
+                  ? 'bg-pink-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Tabellone
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onResetTournament}
+            className="flex h-10 items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-semibold text-slate-200 whitespace-nowrap hover:bg-white/10"
+            title="Avvia un nuovo torneo"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Nuovo</span>
+          </button>
+        </div>
+      </div>
+
+      {/* VIEW 1: ZERO-SCROLL OVERVIEW & NEXT MATCH */}
+      {view === 'overview' && (
+        <div className="grid flex-1 min-h-0 grid-cols-12 gap-3 sm:gap-5">
+          {/* Left: Round Status, Stats & Launch CTA */}
+          <div className="col-span-6 flex min-h-0 flex-col justify-between rounded-2xl border border-white/10 bg-[#111328] p-3.5 sm:p-5">
+            <div>
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                <span className="text-amber-300">
+                  {tournament.status === 'won'
+                    ? 'Campioni della Coppa!'
+                    : ROUND_LABELS[tournament.currentRound]}
+                </span>
                 <div
                   className="flex items-center gap-1"
                   title={ROUND_INTENSITY_META[tournament.currentRound].desc}
@@ -210,168 +207,224 @@ export function TournamentPanel({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-4">
-                {/* Player Club */}
-                <div className="flex min-w-0 items-center gap-3">
-                  <div
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-white/25"
-                    style={{
-                      background: `linear-gradient(135deg, ${playerTeam.kitPrimary}, ${playerTeam.kitSecondary})`,
-                    }}
-                  >
-                    <Shield className="h-5 w-5 text-white drop-shadow" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate font-display text-base font-bold text-white sm:text-lg">
-                      {playerTeam.name}
-                    </p>
-                    <p className="text-xs text-pink-300">La tua squadra</p>
-                  </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                {tournament.status === 'won'
+                  ? 'Hai conquistato la Coppa delle Stelle! Rivedi la premiazione oppure lancia subito una nuova edizione.'
+                  : tournament.status === 'eliminated'
+                  ? `Eliminata agli ${ROUND_LABELS[tournament.currentRound]}. Riavvia il tabellone per ritentare la scalata.`
+                  : ROUND_INTENSITY_META[tournament.currentRound].desc}
+              </p>
+
+              {/* Compact 4-KPI Grid */}
+              <div className="mt-3 grid grid-cols-4 gap-2 sm:mt-4">
+                <div className="rounded-xl border border-white/8 bg-[#090b18] px-2.5 py-2">
+                  <p className="text-[10px] text-slate-400">Turno</p>
+                  <p className="font-mono-nums text-xs font-bold text-white sm:text-sm">
+                    {tournament.currentRound + 1}/4
+                  </p>
                 </div>
-
-                <span className="font-display text-sm font-extrabold text-slate-500">VS</span>
-
-                {/* Opponent Club */}
-                <div className="flex min-w-0 items-center gap-3 text-right">
-                  <div className="min-w-0">
-                    <p className="truncate font-display text-base font-bold text-white sm:text-lg">
-                      {nextOpponent.name}
-                    </p>
-                    <p className="font-mono-nums text-xs text-slate-400">
-                      {nextOpponent.faction === 'fairies' ? 'Fate' : 'Streghe'} · Forza{' '}
-                      {nextOpponent.rating}
-                    </p>
-                  </div>
-                  <div
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-white/25"
-                    style={{
-                      background: `linear-gradient(135deg, ${nextOpponent.kitPrimary}, ${nextOpponent.kitSecondary})`,
-                    }}
-                  >
-                    <Sparkles className="h-5 w-5 text-white drop-shadow" />
-                  </div>
+                <div className="rounded-xl border border-white/8 bg-[#090b18] px-2.5 py-2">
+                  <p className="text-[10px] text-slate-400">Gol</p>
+                  <p className="font-mono-nums text-xs font-bold text-white sm:text-sm">
+                    {tournament.playerGoals}-{tournament.playerConceded}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/8 bg-[#090b18] px-2.5 py-2">
+                  <p className="text-[10px] text-slate-400">Magici</p>
+                  <p className="font-mono-nums text-xs font-bold text-pink-300 sm:text-sm">
+                    {tournament.playerMagicGoals}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/8 bg-[#090b18] px-2.5 py-2">
+                  <p className="text-[10px] text-slate-400">Coppe</p>
+                  <p className="font-mono-nums flex items-center gap-1 text-xs font-bold text-amber-300 sm:text-sm">
+                    <Award className="h-3.5 w-3.5" />
+                    {tournament.championshipsWon}
+                  </p>
                 </div>
               </div>
             </div>
 
-            {/* Match Stadium Preview */}
-            <div className="relative overflow-hidden rounded-xl border border-white/10">
-              <img
-                src={nextStadium.previewImage}
-                alt={nextStadiumName}
-                referrerPolicy="no-referrer"
-                className="h-28 w-full object-cover sm:h-32"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#080914] via-[#080914]/35 to-transparent" />
-              <div className="absolute inset-x-0 bottom-0 p-3">
-                <p className="text-[11px] font-medium text-amber-300">
-                  Stadio Casuale · Sorteggiato per questo turno
-                </p>
-                <p className="truncate font-display text-sm font-bold text-white">
-                  {nextStadiumName}
-                </p>
-              </div>
+            <div className="mt-3 flex items-center gap-2.5 border-t border-white/10 pt-3">
+              {tournament.status === 'active' && nextFixture && (
+                <button
+                  type="button"
+                  onClick={onPlayNextMatch}
+                  className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-pink-600 px-4 text-xs font-bold text-white shadow-lg shadow-pink-600/25 hover:bg-pink-500 sm:h-12 sm:text-sm"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>Gioca {ROUND_LABELS[tournament.currentRound]}</span>
+                </button>
+              )}
+
+              {tournament.status === 'won' && (
+                <button
+                  type="button"
+                  onClick={onOpenChampionCelebration}
+                  className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/25 hover:bg-amber-400 sm:h-12 sm:text-sm"
+                >
+                  <Crown className="h-4 w-4" />
+                  <span>Celebra la Coppa</span>
+                </button>
+              )}
+
+              {tournament.status === 'eliminated' && (
+                <button
+                  type="button"
+                  onClick={onResetTournament}
+                  className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-pink-600 px-4 text-xs font-bold text-white hover:bg-pink-500 sm:h-12 sm:text-sm"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Riprova Torneo</span>
+                </button>
+              )}
             </div>
           </div>
-        )}
 
-        {/* Tournament Stats Summary Bar */}
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-white/8 bg-[#0b0d1c] px-4 py-3">
-            <p className="text-xs text-slate-400">Turno Attuale</p>
-            <p className="mt-0.5 font-display text-sm font-bold text-white">
-              {tournament.status === 'won' ? 'Campioni!' : ROUND_LABELS[tournament.currentRound]}
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/8 bg-[#0b0d1c] px-4 py-3">
-            <p className="text-xs text-slate-400">Gol Fatti / Subiti</p>
-            <p className="font-mono-nums mt-0.5 text-base font-bold text-white">
-              {tournament.playerGoals} / {tournament.playerConceded}
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/8 bg-[#0b0d1c] px-4 py-3">
-            <p className="text-xs text-slate-400">Gol Magici</p>
-            <p className="font-mono-nums mt-0.5 text-base font-bold text-pink-300">
-              {tournament.playerMagicGoals}
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/8 bg-[#0b0d1c] px-4 py-3">
-            <p className="text-xs text-slate-400">Palmarès</p>
-            <p className="font-mono-nums mt-0.5 flex items-center gap-1.5 text-base font-bold text-amber-300">
-              <Award className="h-4 w-4" />
-              <span>{tournament.championshipsWon}</span>
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Interactive 16-Team Knockout Bracket */}
-      <section className="rounded-2xl border border-white/10 bg-[#0d0f21] p-5 sm:p-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-xl font-bold text-white">
-              Tabellone ad Eliminazione Diretta
-            </h2>
-            <p className="text-xs text-slate-400">
-              Ottavi di Finale → Quarti → Semifinali → Finale
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-pink-500" />
-              La tua squadra
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
-              Prossima sfida
-            </span>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto pb-2">
-          <div className="grid min-w-[920px] grid-cols-4 gap-5">
-            {rounds.map((round) => {
-              const roundFixtures = tournament.fixtures
-                .filter((f) => f.round === round)
-                .sort((a, b) => a.slot - b.slot);
-              const isCurrentRound =
-                tournament.status === 'active' && tournament.currentRound === round;
-
-              return (
-                <div key={round} className="flex flex-col">
-                  <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2">
-                    <h3
-                      className={`font-display text-xs font-bold tracking-wider uppercase ${
-                        round === 3
-                          ? 'text-amber-300'
-                          : isCurrentRound
-                          ? 'text-pink-300'
-                          : 'text-slate-400'
-                      }`}
+          {/* Right: Head-to-Head Matchup + Random Stadium Card */}
+          <div className="col-span-6 flex min-h-0 flex-col gap-3">
+            {tournament.status === 'active' && nextFixture && nextOpponent && nextStadium ? (
+              <>
+                <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#111328] p-3 sm:p-4">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/25"
+                      style={{
+                        background: `linear-gradient(135deg, ${playerTeam.kitPrimary}, ${playerTeam.kitSecondary})`,
+                      }}
                     >
-                      {ROUND_LABELS[round]}
-                    </h3>
-                    <span className="font-mono-nums text-[11px] text-slate-500">
-                      {roundFixtures.length} {roundFixtures.length === 1 ? 'gara' : 'gare'}
-                    </span>
+                      <Shield className="h-4 w-4 text-white drop-shadow" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate font-display text-sm font-bold text-white sm:text-base">
+                        {playerTeam.name}
+                      </p>
+                      <p className="text-[11px] text-pink-300">La tua squadra</p>
+                    </div>
                   </div>
 
-                  <div className="flex flex-1 flex-col justify-around gap-3">
-                    {roundFixtures.map((fx) => (
-                      <FixtureCard
-                        key={fx.id}
-                        fixture={fx}
-                        tournament={tournament}
-                        isNextPlayerMatch={nextFixture?.id === fx.id}
-                      />
-                    ))}
+                  <span className="font-display shrink-0 text-xs font-extrabold text-slate-500">
+                    VS
+                  </span>
+
+                  <div className="flex min-w-0 items-center gap-2.5 text-right">
+                    <div className="min-w-0">
+                      <p className="truncate font-display text-sm font-bold text-white sm:text-base">
+                        {nextOpponent.name}
+                      </p>
+                      <p className="font-mono-nums text-[11px] text-slate-400">
+                        {nextOpponent.faction === 'fairies' ? 'Fate' : 'Streghe'} ·{' '}
+                        {nextOpponent.rating}
+                      </p>
+                    </div>
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/25"
+                      style={{
+                        background: `linear-gradient(135deg, ${nextOpponent.kitPrimary}, ${nextOpponent.kitSecondary})`,
+                      }}
+                    >
+                      <Sparkles className="h-4 w-4 text-white drop-shadow" />
+                    </div>
                   </div>
                 </div>
-              );
-            })}
+
+                {/* Random Stadium Preview fills remaining right height cleanly */}
+                <div className="relative flex-1 min-h-0 overflow-hidden rounded-2xl border border-white/10">
+                  <img
+                    src={nextStadium.previewImage}
+                    alt={nextStadiumName}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#070914] via-[#070914]/35 to-transparent" />
+                  <div className="absolute inset-x-0 bottom-0 p-3.5 sm:p-4">
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-amber-300">
+                      <Shuffle className="h-3.5 w-3.5" />
+                      <span>Stadio Casuale · Sorteggiato per questo turno</span>
+                    </p>
+                    <p className="mt-0.5 truncate font-display text-base font-bold text-white sm:text-lg">
+                      {nextStadiumName}
+                    </p>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#111328] p-6 text-center">
+                <Trophy className="h-10 w-10 text-amber-300" />
+                <p className="mt-3 font-display text-lg font-bold text-white">
+                  {tournament.status === 'won'
+                    ? 'Trofeo Conquistato!'
+                    : 'Torneo Concluso'}
+                </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Apri il Tabellone per rivedere tutti i risultati oppure inizia una nuova
+                  edizione.
+                </p>
+              </div>
+            )}
           </div>
         </div>
-      </section>
+      )}
+
+      {/* VIEW 2: ZERO-SCROLL SEQUENTIAL ROUND BRACKET */}
+      {view === 'bracket' && (
+        <div className="flex flex-1 min-h-0 flex-col gap-3">
+          {/* Sequential Round Switcher (eliminates horizontal & vertical bracket scrolling!) */}
+          <div className="flex shrink-0 items-center justify-between gap-2">
+            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#111328] p-1">
+              {rounds.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setBracketRound(r)}
+                  className={`h-8 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    bracketRound === r
+                      ? r === 3
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-pink-600 text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {ROUND_LABELS[r]}
+                </button>
+              ))}
+            </div>
+
+            <div className="hidden items-center gap-3 text-xs text-slate-400 sm:flex">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-pink-500" />
+                La tua squadra
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
+                Prossima sfida
+              </span>
+            </div>
+          </div>
+
+          {/* Grid of Fixtures for Selected Round (Zero Scroll!) */}
+          <div
+            className={`grid flex-1 min-h-0 items-center gap-2.5 sm:gap-3 ${
+              activeRoundFixtures.length === 8
+                ? 'grid-cols-4 grid-rows-2'
+                : activeRoundFixtures.length === 4
+                ? 'grid-cols-2 grid-rows-2'
+                : activeRoundFixtures.length === 2
+                ? 'grid-cols-2'
+                : 'mx-auto w-full max-w-md grid-cols-1'
+            }`}
+          >
+            {activeRoundFixtures.map((fx) => (
+              <FixtureCard
+                key={fx.id}
+                fixture={fx}
+                tournament={tournament}
+                isNextPlayerMatch={nextFixture?.id === fx.id}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

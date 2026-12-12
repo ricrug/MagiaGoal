@@ -51,6 +51,8 @@ interface PlayerEntity {
   vy: number;
   vz: number;
   yaw: number;
+  prevYaw: number;
+  turnRoll: number;
   animPhase: number;
   kickTimer: number;
   castTimer: number;
@@ -234,23 +236,39 @@ interface ReplayPlayerPose {
   z: number;
   yaw: number;
   bodyY: number;
+  bodyRoll: number;
+  pelvisY: number;
+  pelvisZ: number;
   torsoX: number;
   torsoY: number;
   torsoZ: number;
+  chestX: number;
+  chestY: number;
+  chestZ: number;
+  neckX: number;
   headX: number;
   headY: number;
+  hairX: number;
+  hairZ: number;
   legLX: number;
   legRX: number;
+  legLZ: number;
+  legRZ: number;
   kneeLX: number;
   kneeRX: number;
+  ankleLX: number;
+  ankleRX: number;
   armLX: number;
   armRX: number;
   armLZ: number;
   armRZ: number;
   elbowLX: number;
   elbowRX: number;
+  wristLX: number;
+  wristRX: number;
   wingLY: number;
   wingRY: number;
+  wingPitch: number;
   auraOpacity: number;
   shadowScale: number;
   shadowOpacity: number;
@@ -623,6 +641,9 @@ export class MagiaSoccerEngine {
   private ballPickupLock = 0;
   private ballMagicShotTimer = 0;
   private ballMagicColor = new THREE.Color('#fb7185');
+  private ballMagnetTarget: PlayerEntity | null = null;
+  private ballMagnetTimer = 0;
+  private ballDribblePhase = 0;
 
   // Zero-GC scratch buffers for Tactical AI (Context Steering & Support Spots)
   private aiSpotScratch = { x: 0, z: 0 };
@@ -720,7 +741,7 @@ export class MagiaSoccerEngine {
   private autoSwitchCooldown = 0;
   private perfFrameCount = 0;
   private perfFrameTimeAcc = 0;
-  private perfScaledDown = false;
+  private perfQualityLevel = 0;
 
   private input: EngineInputState = {
     moveX: 0,
@@ -1505,23 +1526,39 @@ export class MagiaSoccerEngine {
           z: 0,
           yaw: 0,
           bodyY: 0,
+          bodyRoll: 0,
+          pelvisY: 0,
+          pelvisZ: 0,
           torsoX: 0,
           torsoY: 0,
           torsoZ: 0,
+          chestX: 0,
+          chestY: 0,
+          chestZ: 0,
+          neckX: 0,
           headX: 0,
           headY: 0,
+          hairX: 0,
+          hairZ: 0,
           legLX: 0,
           legRX: 0,
+          legLZ: 0,
+          legRZ: 0,
           kneeLX: 0,
           kneeRX: 0,
+          ankleLX: 0,
+          ankleRX: 0,
           armLX: 0,
           armRX: 0,
           armLZ: -0.18,
           armRZ: 0.18,
           elbowLX: -0.22,
           elbowRX: -0.22,
+          wristLX: 0,
+          wristRX: 0,
           wingLY: 0.35,
           wingRY: -0.35,
+          wingPitch: 0,
           auraOpacity: 0,
           shadowScale: 1,
           shadowOpacity: 0.85,
@@ -2013,8 +2050,10 @@ export class MagiaSoccerEngine {
     speed: number,
     scale = 1,
   ): void {
+    const budgetCount =
+      this.perfQualityLevel >= 2 ? Math.max(1, Math.ceil(count * 0.45)) : count;
     let spawned = 0;
-    for (let i = 0; i < PARTICLE_POOL_SIZE && spawned < count; i++) {
+    for (let i = 0; i < PARTICLE_POOL_SIZE && spawned < budgetCount; i++) {
       const slot = this.particlePool[i];
       if (!slot.active) {
         slot.active = true;
@@ -2110,6 +2149,7 @@ export class MagiaSoccerEngine {
         this.trackMat,
         this.trackTex,
         jerseyNumber,
+        slot.role === 'gk',
       );
       rig.root.position.set(slot.x, 0, slot.z);
       this.scene.add(rig.root);
@@ -2133,6 +2173,8 @@ export class MagiaSoccerEngine {
         vy: 0,
         vz: 0,
         yaw: Math.PI / 2,
+        prevYaw: Math.PI / 2,
+        turnRoll: 0,
         animPhase: idx * 0.8,
         kickTimer: 0,
         castTimer: 0,
@@ -2187,6 +2229,7 @@ export class MagiaSoccerEngine {
         this.trackMat,
         this.trackTex,
         jerseyNumber,
+        slot.role === 'gk',
       );
       rig.root.position.set(slot.x, 0, slot.z);
       this.scene.add(rig.root);
@@ -2210,6 +2253,8 @@ export class MagiaSoccerEngine {
         vy: 0,
         vz: 0,
         yaw: -Math.PI / 2,
+        prevYaw: -Math.PI / 2,
+        turnRoll: 0,
         animPhase: idx * 0.9,
         kickTimer: 0,
         castTimer: 0,
@@ -2352,6 +2397,8 @@ export class MagiaSoccerEngine {
     this.ballPos = { x: 0, y: BALL_RADIUS, z: 0 };
     this.ballVel = { x: 0, y: 0, z: 0 };
     this.ballOwner = null;
+    this.ballMagnetTarget = null;
+    this.ballMagnetTimer = 0;
     this.ballMagicShotTimer = 0;
     this.ballPickupLock = 0.4;
     this.input.shootHeld = false;
@@ -2384,6 +2431,8 @@ export class MagiaSoccerEngine {
       p.gkAction = 'none';
       p.gkActionTimer = 0;
       p.yaw = p.team === 'player' ? Math.PI / 2 : -Math.PI / 2;
+      p.prevYaw = p.yaw;
+      p.turnRoll = 0;
     }
     this.activePlayerIndex = 0;
     this.autoSwitchCooldown = 0.8;
@@ -3198,13 +3247,12 @@ export class MagiaSoccerEngine {
         this.bannerTone = 'magic';
         this.bannerTimer = 1.25;
       } else {
-        // Explosive fist punch-out clearing the ball out of the danger zone
+        // Explosive fist punch-out from the ball's exact continuous position (no snapping!)
         this.ballOwner = null;
+        this.ballMagnetTarget = null;
+        this.ballMagnetTimer = 0;
         this.ballMagicShotTimer = 0;
         this.ballPickupLock = 0.34;
-        this.ballPos.x = gk.x + frontDir * 0.95;
-        this.ballPos.y = Math.max(1.35, ballY);
-        this.ballPos.z = owner.z;
         this.ballVel.x = frontDir * (13.8 + Math.random() * 3.4);
         this.ballVel.z = sideSign * (5.2 + Math.random() * 3.4);
         this.ballVel.y = 5.6 + Math.random() * 2.1;
@@ -3213,7 +3261,7 @@ export class MagiaSoccerEngine {
         gk.gkActionMaxTime = 0.42;
         gk.gkRushCooldown = Math.max(gk.gkRushCooldown, 4.5);
         soundEngine.playSave(true);
-        this.spawnParticles(this.ballPos.x, ballY, this.ballPos.z, '#fde047', 26, 7.0, 1.15);
+        this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#fde047', 26, 7.0, 1.15);
         this.bannerText = `CONTRASTO AEREO DI ${gk.def.name.toUpperCase()}!`;
         this.bannerTone = 'magic';
         this.bannerTimer = 1.3;
@@ -4290,17 +4338,20 @@ export class MagiaSoccerEngine {
         const distBall = Math.hypot(this.ballPos.x - collector.x, this.ballPos.z - collector.z);
         if (!this.ballOwner || (this.ballOwner.team !== collector.team && distBall < 14.5)) {
           if (this.ballOwner && this.ballOwner.team !== collector.team) {
-            this.ballOwner.stunTimer = Math.max(this.ballOwner.stunTimer, 0.6);
+            this.ballOwner.stunTimer = Math.max(this.ballOwner.stunTimer, 0.55);
+            this.ballOwner = null;
           }
-          this.ballOwner = collector;
-          this.ballPickupLock = 0.35;
+          // Smooth continuous magnetic pull toward collector (never teleports the ball!)
+          this.ballMagnetTarget = collector;
+          this.ballMagnetTimer = 1.45;
+          this.ballPickupLock = 0.08;
           if (collector.team === 'player' && collector.role !== 'gk') {
             this.activePlayerIndex = collectorIndex;
             this.autoSwitchCooldown = 0.8;
           }
         }
         collector.boostTimer = Math.max(collector.boostTimer, 3.2);
-        this.spawnParticles(this.ballPos.x, 0.7, this.ballPos.z, '#34d399', 14, 4.5, 0.95);
+        this.spawnParticles(this.ballPos.x, Math.max(0.5, this.ballPos.y), this.ballPos.z, '#34d399', 14, 4.5, 0.95);
         break;
       }
     }
@@ -4374,6 +4425,8 @@ export class MagiaSoccerEngine {
     const dist = Math.max(0.1, Math.hypot(dx, dz));
 
     this.ballOwner = null;
+    this.ballMagnetTarget = null;
+    this.ballMagnetTimer = 0;
     this.ballPickupLock = 0.18;
     this.ballVel.x = (dx / dist) * passSpeed;
     this.ballVel.z = (dz / dist) * passSpeed;
@@ -4457,13 +4510,14 @@ export class MagiaSoccerEngine {
     const dist = Math.hypot(dx, dz) || 1;
 
     this.ballOwner = null;
+    this.ballMagnetTarget = null;
+    this.ballMagnetTimer = 0;
     this.ballPickupLock = 0.24;
     this.ballMagicShotTimer = 0;
     gk.yaw = Math.atan2(dx, dz);
 
     if (useLongDropKick) {
       const puntSpeed = THREE.MathUtils.clamp(16.5 + dist * 0.36, 18.5, 26.2);
-      this.ballPos.y = Math.max(this.ballPos.y, 0.95);
       this.ballVel.x = (dx / dist) * puntSpeed;
       this.ballVel.z = (dz / dist) * puntSpeed;
       this.ballVel.y = THREE.MathUtils.clamp(6.8 + dist * 0.12, 7.2, 10.4);
@@ -4471,7 +4525,7 @@ export class MagiaSoccerEngine {
       gk.gkActionTimer = 0.46;
       gk.gkActionMaxTime = 0.46;
       gk.kickTimer = 0.42;
-      this.spawnParticles(this.ballPos.x, 1.0, this.ballPos.z, '#fde047', 14, 5.2, 0.95);
+      this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#fde047', 14, 5.2, 0.95);
       soundEngine.playKick(1.22);
       if (gk.team === 'player') {
         this.bannerText = `RILANCIO LUNGO DI ${gk.def.name.toUpperCase()}!`;
@@ -4480,14 +4534,13 @@ export class MagiaSoccerEngine {
       }
     } else {
       const throwSpeed = THREE.MathUtils.clamp(12.2 + dist * 0.42, 13.0, 19.2);
-      this.ballPos.y = Math.max(this.ballPos.y, 1.42);
       this.ballVel.x = (dx / dist) * throwSpeed;
       this.ballVel.z = (dz / dist) * throwSpeed;
-      this.ballVel.y = 2.4 + dist * 0.08;
+      this.ballVel.y = 2.6 + dist * 0.08;
       gk.gkAction = 'throw';
       gk.gkActionTimer = 0.44;
       gk.gkActionMaxTime = 0.44;
-      this.spawnParticles(this.ballPos.x, 1.4, this.ballPos.z, '#38bdf8', 10, 3.8, 0.85);
+      this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#38bdf8', 10, 3.8, 0.85);
       soundEngine.playDash();
       soundEngine.playPass();
       if (gk.team === 'player') {
@@ -4580,6 +4633,8 @@ export class MagiaSoccerEngine {
     this.computeAimedShotVelocity(shooter, effectivePower, effectiveMagic, this.shotVelScratch);
 
     this.ballOwner = null;
+    this.ballMagnetTarget = null;
+    this.ballMagnetTimer = 0;
     this.ballPickupLock = 0.25;
     this.ballVel.x = this.shotVelScratch.x;
     this.ballVel.z = this.shotVelScratch.z;
@@ -4642,8 +4697,7 @@ export class MagiaSoccerEngine {
           this.ballOwner === caster ||
           Math.hypot(this.ballPos.x - caster.x, this.ballPos.z - caster.z) < 3.6
         ) {
-          this.ballPos.x = caster.x + Math.sin(caster.yaw) * 0.8;
-          this.ballPos.z = caster.z + Math.cos(caster.yaw) * 0.8;
+          // Launch magic strike directly from the ball's continuous position (zero snap!)
           this.shootBall(caster, 1.25, true);
         } else {
           caster.boostTimer = 3.5;
@@ -4706,22 +4760,30 @@ export class MagiaSoccerEngine {
       }
 
       case 'techno_warp': {
+        // High-speed kinetic warp-surge & smooth magnetic tractor pull (zero teleportation!)
         const goalDir = caster.team === 'player' ? 1 : -1;
+        caster.boostTimer = Math.max(caster.boostTimer, 4.0);
+        caster.dashTimer = Math.max(caster.dashTimer, 0.58);
         if (this.ballOwner === caster) {
-          caster.x = THREE.MathUtils.clamp(
-            caster.x + goalDir * 7.2,
-            -PITCH_HALF_W + 2,
-            PITCH_HALF_W - 2,
-          );
-          this.ballPos.x = caster.x + goalDir * 0.8;
+          caster.vx = goalDir * 14.5;
+          caster.vz *= 0.45;
+          caster.yaw = Math.atan2(caster.vx, caster.vz);
         } else {
-          caster.x = THREE.MathUtils.clamp(
-            this.ballPos.x - goalDir * 0.9,
-            -PITCH_HALF_W + 2,
-            PITCH_HALF_W - 2,
-          );
-          caster.z = this.ballPos.z;
-          this.ballOwner = caster;
+          const toBallX = this.ballPos.x - caster.x;
+          const toBallZ = this.ballPos.z - caster.z;
+          const distToBall = Math.max(0.2, Math.hypot(toBallX, toBallZ));
+          caster.vx = (toBallX / distToBall) * 14.0;
+          caster.vz = (toBallZ / distToBall) * 14.0;
+          caster.yaw = Math.atan2(caster.vx, caster.vz);
+          if (!this.ballOwner || (this.ballOwner.team !== caster.team && distToBall < 13.0)) {
+            if (this.ballOwner && this.ballOwner.team !== caster.team) {
+              this.ballOwner.stunTimer = Math.max(this.ballOwner.stunTimer, 0.45);
+              this.ballOwner = null;
+            }
+            this.ballMagnetTarget = caster;
+            this.ballMagnetTimer = 1.2;
+            this.ballPickupLock = 0.06;
+          }
         }
         this.spawnParticles(caster.x, 1.0, caster.z, '#22d3ee', 18, 5.5, 1.1);
         break;
@@ -5105,65 +5167,369 @@ export class MagiaSoccerEngine {
   }
 
   private updateBall(dt: number): void {
+    const safeDt = Math.max(0.0005, dt);
+
+    if (this.ballMagnetTimer > 0) {
+      this.ballMagnetTimer = Math.max(0, this.ballMagnetTimer - dt);
+      if (this.ballMagnetTimer === 0) {
+        this.ballMagnetTarget = null;
+      }
+    }
+
     if (
       this.hazard.active &&
       this.hazard.type === 'ball_snatcher_monster' &&
       this.hazard.carryingBall
     ) {
+      this.ballMagnetTarget = null;
+      this.ballMagnetTimer = 0;
       const h = this.hazard;
-      this.ballPos.x = h.x + Math.sin(h.yaw) * 0.85;
-      this.ballPos.z = h.z + Math.cos(h.yaw) * 0.85;
-      this.ballPos.y = BALL_RADIUS + 0.32 + Math.abs(Math.sin(h.phase * 10)) * 0.22;
-      this.ballVel.x = h.vx;
-      this.ballVel.z = h.vz;
-      this.ballVel.y = 0;
-      this.ballMesh.rotation.z -= h.vx * dt * 2.2;
-      this.ballMesh.rotation.x += h.vz * dt * 2.2;
+      const targetX = h.x + Math.sin(h.yaw) * 0.85;
+      const targetZ = h.z + Math.cos(h.yaw) * 0.85;
+      const targetY = BALL_RADIUS + 0.32 + Math.abs(Math.sin(h.phase * 10)) * 0.22;
+
+      const prevX = this.ballPos.x;
+      const prevY = this.ballPos.y;
+      const prevZ = this.ballPos.z;
+      const dx = targetX - prevX;
+      const dy = targetY - prevY;
+      const dz = targetZ - prevZ;
+      const dist = Math.hypot(dx, dy, dz);
+      const maxStep = 22.0 * dt;
+      if (dist > maxStep && dist > 0.001) {
+        const ratio = maxStep / dist;
+        this.ballPos.x = prevX + dx * ratio;
+        this.ballPos.y = prevY + dy * ratio;
+        this.ballPos.z = prevZ + dz * ratio;
+      } else {
+        this.ballPos.x = THREE.MathUtils.damp(prevX, targetX, 24, dt);
+        this.ballPos.y = THREE.MathUtils.damp(prevY, targetY, 24, dt);
+        this.ballPos.z = THREE.MathUtils.damp(prevZ, targetZ, 24, dt);
+      }
+      this.ballVel.x = (this.ballPos.x - prevX) / safeDt;
+      this.ballVel.y = (this.ballPos.y - prevY) / safeDt;
+      this.ballVel.z = (this.ballPos.z - prevZ) / safeDt;
+      this.ballMesh.rotation.z -= (this.ballPos.x - prevX) * 2.1;
+      this.ballMesh.rotation.x += (this.ballPos.z - prevZ) * 2.1;
     } else if (this.ballOwner) {
+      this.ballMagnetTarget = null;
+      this.ballMagnetTimer = 0;
       const owner = this.ballOwner;
       const fwdX = Math.sin(owner.yaw);
       const fwdZ = Math.cos(owner.yaw);
+      const ownerSpeed = Math.hypot(owner.vx, owner.vz);
+
+      let targetX: number;
+      let targetY: number;
+      let targetZ: number;
       if (owner.role === 'gk') {
         // Goalkeeper securely cradles the ball in both hands at chest height
-        this.ballPos.x = owner.x + fwdX * 0.56;
-        this.ballPos.z = owner.z + fwdZ * 0.56;
-        this.ballPos.y = owner.y + 1.08;
+        targetX = owner.x + fwdX * 0.56;
+        targetZ = owner.z + fwdZ * 0.56;
+        targetY = owner.y + 1.08;
       } else {
-        this.ballPos.x = owner.x + fwdX * 0.72;
-        this.ballPos.z = owner.z + fwdZ * 0.72;
-        this.ballPos.y = owner.y > 0.05 ? owner.y + BALL_RADIUS + 0.14 : BALL_RADIUS;
+        // Subtle natural foot-dribble touch oscillation ahead of cleats
+        if (ownerSpeed > 0.6 && owner.y <= 0.08) {
+          this.ballDribblePhase += dt * (ownerSpeed * 1.9);
+        }
+        const dribbleLead = 0.68 + Math.max(0, Math.sin(this.ballDribblePhase)) * Math.min(0.22, ownerSpeed * 0.025);
+        targetX = owner.x + fwdX * dribbleLead;
+        targetZ = owner.z + fwdZ * dribbleLead;
+        targetY = owner.y > 0.05 ? owner.y + BALL_RADIUS + 0.14 : BALL_RADIUS;
       }
-      this.ballVel.x = owner.vx;
-      this.ballVel.z = owner.vz;
-      this.ballVel.y = owner.vy;
-      this.ballMesh.rotation.z -= owner.vx * dt * 1.5;
-      this.ballMesh.rotation.x += owner.vz * dt * 1.5;
-    } else {
-      const prevBallX = this.ballPos.x;
-      const prevBallY = this.ballPos.y;
-      const prevBallZ = this.ballPos.z;
-      const gravity = 20 * this.stadium.gravityScale;
-      this.ballVel.y -= gravity * dt;
-      this.ballPos.x += this.ballVel.x * dt;
-      this.ballPos.y += this.ballVel.y * dt;
-      this.ballPos.z += this.ballVel.z * dt;
 
-      if (this.ballPos.y < BALL_RADIUS) {
-        this.ballPos.y = BALL_RADIUS;
-        if (Math.abs(this.ballVel.y) > 1.8) {
-          soundEngine.playBounce(Math.abs(this.ballVel.y) * 0.14);
-          this.ballVel.y = -this.ballVel.y * 0.56;
-        } else {
-          this.ballVel.y = 0;
+      const prevX = this.ballPos.x;
+      const prevY = this.ballPos.y;
+      const prevZ = this.ballPos.z;
+
+      // Continuous spring-damped carry capped at realistic physical speed so steals/catches NEVER teleport!
+      const dx = targetX - prevX;
+      const dy = targetY - prevY;
+      const dz = targetZ - prevZ;
+      const dist = Math.hypot(dx, dy, dz);
+      const maxCarryApproach = Math.max(20.0, ownerSpeed + 13.5) * dt;
+
+      if (dist > maxCarryApproach && dist > 0.001) {
+        const s = maxCarryApproach / dist;
+        this.ballPos.x = prevX + dx * s;
+        this.ballPos.y = prevY + dy * s;
+        this.ballPos.z = prevZ + dz * s;
+      } else {
+        const carryLambda = owner.role === 'gk' ? 18 : 24;
+        this.ballPos.x = THREE.MathUtils.damp(prevX, targetX, carryLambda, dt);
+        this.ballPos.y = THREE.MathUtils.damp(prevY, targetY, carryLambda, dt);
+        this.ballPos.z = THREE.MathUtils.damp(prevZ, targetZ, carryLambda, dt);
+      }
+
+      // Clamp gently inside pitch turf bounds while carried
+      this.ballPos.y = Math.max(BALL_RADIUS, this.ballPos.y);
+
+      const moveX = this.ballPos.x - prevX;
+      const moveY = this.ballPos.y - prevY;
+      const moveZ = this.ballPos.z - prevZ;
+      this.ballVel.x = THREE.MathUtils.damp(this.ballVel.x, moveX / safeDt, 18, dt);
+      this.ballVel.y = THREE.MathUtils.damp(this.ballVel.y, moveY / safeDt, 18, dt);
+      this.ballVel.z = THREE.MathUtils.damp(this.ballVel.z, moveZ / safeDt, 18, dt);
+
+      // Physical rolling spin directly derived from actual continuous travel distance (1 / BALL_RADIUS)
+      this.ballMesh.rotation.z -= moveX / BALL_RADIUS;
+      this.ballMesh.rotation.x += moveZ / BALL_RADIUS;
+    } else {
+      // Smooth magnetic tractor pull when magnet_ball or techno_warp is active
+      if (this.ballMagnetTarget && this.ballMagnetTimer > 0) {
+        const target = this.ballMagnetTarget;
+        const tX = target.x + Math.sin(target.yaw) * 0.65;
+        const tY = target.y + BALL_RADIUS + 0.15;
+        const tZ = target.z + Math.cos(target.yaw) * 0.65;
+        const mx = tX - this.ballPos.x;
+        const my = tY - this.ballPos.y;
+        const mz = tZ - this.ballPos.z;
+        const mDist = Math.hypot(mx, my, mz);
+        if (mDist > 0.05) {
+          const pullSpeed = THREE.MathUtils.clamp(12.5 + mDist * 1.15, 13.0, 23.0);
+          this.ballVel.x = THREE.MathUtils.damp(this.ballVel.x, (mx / mDist) * pullSpeed, 10, dt);
+          this.ballVel.y = THREE.MathUtils.damp(this.ballVel.y, (my / mDist) * pullSpeed + 1.4, 8, dt);
+          this.ballVel.z = THREE.MathUtils.damp(this.ballVel.z, (mz / mDist) * pullSpeed, 10, dt);
+          if (Math.random() < 0.55) {
+            this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#34d399', 1, 1.8, 0.65);
+          }
         }
       }
 
-      const drag = Math.exp(-1.15 * dt);
-      this.ballVel.x *= drag;
-      this.ballVel.z *= drag;
+      // Micro-substepped integration guarantees smooth continuous arcs & specular bounces with zero wall-snapping
+      const curSpeed = Math.hypot(this.ballVel.x, this.ballVel.y, this.ballVel.z);
+      const substeps = Math.max(1, Math.min(4, Math.ceil((curSpeed * dt) / 0.36)));
+      const subDt = dt / substeps;
+      const gravity = 20 * this.stadium.gravityScale;
+      const drag = Math.exp(-1.15 * subDt);
+      let scoredGoal = false;
 
-      this.ballMesh.rotation.z -= this.ballVel.x * dt * 1.6;
-      this.ballMesh.rotation.x += this.ballVel.z * dt * 1.6;
+      for (let step = 0; step < substeps; step++) {
+        const prevBallX = this.ballPos.x;
+        const prevBallY = this.ballPos.y;
+        const prevBallZ = this.ballPos.z;
+
+        this.ballVel.y -= gravity * subDt;
+        this.ballPos.x += this.ballVel.x * subDt;
+        this.ballPos.y += this.ballVel.y * subDt;
+        this.ballPos.z += this.ballVel.z * subDt;
+
+        // Continuous ground bounce reflection
+        if (this.ballPos.y < BALL_RADIUS) {
+          this.ballPos.y = BALL_RADIUS + (BALL_RADIUS - this.ballPos.y) * 0.45;
+          if (Math.abs(this.ballVel.y) > 1.8) {
+            soundEngine.playBounce(Math.abs(this.ballVel.y) * 0.14);
+            this.ballVel.y = Math.abs(this.ballVel.y) * 0.56;
+          } else {
+            this.ballPos.y = BALL_RADIUS;
+            this.ballVel.y = 0;
+          }
+        }
+
+        this.ballVel.x *= drag;
+        this.ballVel.z *= drag;
+
+        // Physical rolling spin matching exact step displacement
+        this.ballMesh.rotation.z -= (this.ballPos.x - prevBallX) / BALL_RADIUS;
+        this.ballMesh.rotation.x += (this.ballPos.z - prevBallZ) / BALL_RADIUS;
+
+        // Continuous sideline specular reflection
+        const zLimit = PITCH_HALF_D - BALL_RADIUS;
+        if (this.ballPos.z < -zLimit) {
+          this.ballPos.z = -zLimit + (-zLimit - this.ballPos.z) * 0.82;
+          soundEngine.playBounce(Math.abs(this.ballVel.z) * 0.08);
+          this.ballVel.z = Math.abs(this.ballVel.z) * 0.82;
+        } else if (this.ballPos.z > zLimit) {
+          this.ballPos.z = zLimit - (this.ballPos.z - zLimit) * 0.82;
+          soundEngine.playBounce(Math.abs(this.ballVel.z) * 0.08);
+          this.ballVel.z = -Math.abs(this.ballVel.z) * 0.82;
+        }
+
+        // Check player & goalkeeper interception BEFORE goal-line scoring along the continuous micro-segment
+        if (this.ballPickupLock <= 0) {
+          const segDx = this.ballPos.x - prevBallX;
+          const segDz = this.ballPos.z - prevBallZ;
+          const segLenSq = segDx * segDx + segDz * segDz;
+          const curBallSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
+
+          for (let i = 0; i < this.players.length; i++) {
+            const p = this.players[i];
+            if (p.stunTimer > 0) continue;
+
+            let t = 1;
+            if (segLenSq > 0.0001) {
+              t = THREE.MathUtils.clamp(
+                ((p.x - prevBallX) * segDx + (p.z - prevBallZ) * segDz) / segLenSq,
+                0,
+                1,
+              );
+            }
+            const nearX = prevBallX + segDx * t;
+            const nearY = prevBallY + (this.ballPos.y - prevBallY) * t;
+            const nearZ = prevBallZ + segDz * t;
+
+            const isGk = p.role === 'gk';
+            const isDivingGk = isGk && (p.diveTimer > 0 || p.gkAction === 'smother');
+            const isPunchingGk = isGk && p.gkAction === 'punch' && p.gkActionTimer > 0;
+            const maxVertReach = isDivingGk || isPunchingGk ? 3.05 : isGk ? 2.5 : 1.55;
+            const verticalDiff = Math.abs(nearY - (p.y + (isGk ? 0.96 : BALL_RADIUS)));
+            if (verticalDiff > maxVertReach) continue;
+
+            const dist = Math.hypot(p.x - nearX, p.z - nearZ);
+            const reach = isDivingGk ? 2.32 : isPunchingGk ? 2.15 : isGk ? 1.7 : p.y > 0.2 ? 1.15 : 0.96;
+
+            if (dist < reach) {
+              // Position the ball cleanly at the exact continuous contact point along this micro-segment
+              this.ballPos.x = nearX;
+              this.ballPos.y = Math.max(BALL_RADIUS, nearY);
+              this.ballPos.z = nearZ;
+
+              if (isGk) {
+                const frontDir = p.team === 'player' ? 1 : -1;
+                const isRealShot = curBallSpeed > 8.5 || this.ballMagicShotTimer > 0;
+                const isMagicBlast = this.ballMagicShotTimer > 0;
+
+                // Aerial Box Punch-Out clears high crosses & lobs cleanly from exact contact point
+                if (isPunchingGk || (nearY > 1.85 && p.y > 0.35)) {
+                  const clearSide = Math.abs(nearZ) > 0.4 ? Math.sign(nearZ) : (Math.random() < 0.5 ? -1 : 1);
+                  this.ballVel.x = frontDir * (14.5 + Math.random() * 3.8);
+                  this.ballVel.z = clearSide * (5.2 + Math.random() * 3.4);
+                  this.ballVel.y = 6.2 + Math.random() * 2.2;
+                  this.ballMagicShotTimer = 0;
+                  this.ballMagnetTarget = null;
+                  this.ballMagnetTimer = 0;
+                  this.ballPickupLock = 0.28;
+                  this.ballOwner = null;
+                  p.gkAction = 'punch';
+                  p.gkActionTimer = 0.38;
+                  p.gkActionMaxTime = 0.38;
+                  soundEngine.playSave(true);
+                  this.spawnParticles(nearX, nearY, nearZ, '#fde047', 22, 6.5, 1.05);
+                  this.bannerText = `USCITA DI PUGNO DI ${p.def.name.toUpperCase()}!`;
+                  this.bannerTone = 'magic';
+                  this.bannerTimer = 1.25;
+                  break;
+                }
+
+                const aiScale = this.getTournamentAiScale();
+                const baseBreak =
+                  this.config.difficulty === 'leggenda'
+                    ? 0.16
+                    : this.config.difficulty === 'incantatore'
+                    ? 0.22
+                    : 0.28;
+                const magicBreakChance =
+                  p.team === 'ai'
+                    ? Math.max(0.08, baseBreak / aiScale.gkReflexMult)
+                    : baseBreak;
+                if (isMagicBlast && dist > 1.05 && Math.random() < magicBreakChance) {
+                  this.ballVel.y = Math.max(this.ballVel.y, 2.2);
+                  this.ballPickupLock = 0.24;
+                  soundEngine.playSave(false);
+                  this.spawnParticles(nearX, nearY, nearZ, '#fde047', 12, 4.8, 0.9);
+                  break;
+                }
+
+                const shouldParry =
+                  isMagicBlast || curBallSpeed > 15.2 || (p.diveTimer > 0 && dist > 1.12);
+
+                if (shouldParry) {
+                  const sideSign =
+                    Math.abs(nearZ) > 0.35
+                      ? Math.sign(nearZ)
+                      : p.diveDirZ || (Math.random() < 0.5 ? -1 : 1);
+                  this.ballVel.x = frontDir * (7.6 + Math.min(8.8, curBallSpeed * 0.35));
+                  this.ballVel.z = sideSign * (6.4 + Math.random() * 3.6);
+                  this.ballVel.y = 4.3 + Math.random() * 2.2;
+                  this.ballMagicShotTimer = 0;
+                  this.ballMagnetTarget = null;
+                  this.ballMagnetTimer = 0;
+                  this.ballPickupLock = 0.26;
+                  this.ballOwner = null;
+                  p.kickTimer = 0.28;
+
+                  const isMiracle = p.diveTimer > 0 || isMagicBlast || curBallSpeed > 19.5;
+                  soundEngine.playSave(isMiracle);
+                  this.spawnParticles(
+                    nearX,
+                    nearY,
+                    nearZ,
+                    isMiracle ? '#fde047' : '#38bdf8',
+                    isMiracle ? 24 : 14,
+                    isMiracle ? 6.8 : 4.8,
+                    1.1,
+                  );
+                  if (isMiracle) {
+                    this.bannerText =
+                      p.team === 'player'
+                        ? `PARATA MIRACOLOSA DI ${p.def.name.toUpperCase()}!`
+                        : `GRAN PARATA DI ${p.def.name.toUpperCase()}!`;
+                    this.bannerTone = 'magic';
+                    this.bannerTimer = 1.35;
+                  }
+                  break;
+                }
+
+                // Clean secure goalkeeper catch (damped carry glides smoothly into chest cradle!)
+                this.ballOwner = p;
+                this.ballMagnetTarget = null;
+                this.ballMagnetTimer = 0;
+                this.ballMagicShotTimer = 0;
+                p.gkHoldTimer = 0.52;
+                p.gkAction = 'none';
+                p.gkActionTimer = 0;
+                if (isRealShot) {
+                  soundEngine.playSave(isDivingGk);
+                  this.spawnParticles(nearX, nearY, nearZ, '#38bdf8', 14, 4.6, 0.95);
+                  this.bannerText = `PARATA DI ${p.def.name.toUpperCase()}!`;
+                  this.bannerTone = 'info';
+                  this.bannerTimer = 1.05;
+                }
+                break;
+              }
+
+              // Field player control (smooth damped pull to feet)
+              this.ballOwner = p;
+              this.ballMagnetTarget = null;
+              this.ballMagnetTimer = 0;
+              if (p.team === 'player' && p.role !== 'gk') {
+                this.activePlayerIndex = i;
+              }
+              break;
+            }
+          }
+        }
+
+        if (this.ballOwner) {
+          break;
+        }
+
+        const inGoalMouthZ = Math.abs(this.ballPos.z) < GOAL_HALF_W - BALL_RADIUS * 0.35;
+        const inGoalHeight = this.ballPos.y < GOAL_HEIGHT;
+        const xLimit = PITCH_HALF_W - BALL_RADIUS;
+
+        if (this.ballPos.x > PITCH_HALF_W + BALL_RADIUS) {
+          if (inGoalMouthZ && inGoalHeight) {
+            this.scoreGoal('player');
+            scoredGoal = true;
+            break;
+          }
+          this.ballPos.x = xLimit - Math.min(0.6, (this.ballPos.x - xLimit) * 0.55);
+          soundEngine.playBounce(Math.abs(this.ballVel.x) * 0.08);
+          this.ballVel.x = -Math.abs(this.ballVel.x) * 0.78;
+        } else if (this.ballPos.x < -PITCH_HALF_W - BALL_RADIUS) {
+          if (inGoalMouthZ && inGoalHeight) {
+            this.scoreGoal('ai');
+            scoredGoal = true;
+            break;
+          }
+          this.ballPos.x = -xLimit + Math.min(0.6, (-xLimit - this.ballPos.x) * 0.55);
+          soundEngine.playBounce(Math.abs(this.ballVel.x) * 0.08);
+          this.ballVel.x = Math.abs(this.ballVel.x) * 0.78;
+        }
+      }
+
+      if (scoredGoal) return;
 
       if (this.ballMagicShotTimer > 0) {
         this.spawnParticles(
@@ -5175,193 +5541,6 @@ export class MagiaSoccerEngine {
           1.4,
           0.95,
         );
-      }
-
-      if (this.ballPos.z < -PITCH_HALF_D + BALL_RADIUS) {
-        this.ballPos.z = -PITCH_HALF_D + BALL_RADIUS;
-        soundEngine.playBounce(Math.abs(this.ballVel.z) * 0.08);
-        this.ballVel.z = Math.abs(this.ballVel.z) * 0.82;
-      } else if (this.ballPos.z > PITCH_HALF_D - BALL_RADIUS) {
-        this.ballPos.z = PITCH_HALF_D - BALL_RADIUS;
-        soundEngine.playBounce(Math.abs(this.ballVel.z) * 0.08);
-        this.ballVel.z = -Math.abs(this.ballVel.z) * 0.82;
-      }
-
-      // Check player & goalkeeper interception BEFORE goal-line scoring so keepers can make last-millimeter line saves!
-      if (this.ballPickupLock <= 0) {
-        const segDx = this.ballPos.x - prevBallX;
-        const segDz = this.ballPos.z - prevBallZ;
-        const segLenSq = segDx * segDx + segDz * segDz;
-        const curBallSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
-
-        for (let i = 0; i < this.players.length; i++) {
-          const p = this.players[i];
-          if (p.stunTimer > 0) continue;
-
-          // Closest point along ball's frame travel segment (prevents high-speed shot tunneling!)
-          let t = 1;
-          if (segLenSq > 0.0001) {
-            t = THREE.MathUtils.clamp(
-              ((p.x - prevBallX) * segDx + (p.z - prevBallZ) * segDz) / segLenSq,
-              0,
-              1,
-            );
-          }
-          const nearX = prevBallX + segDx * t;
-          const nearY = prevBallY + (this.ballPos.y - prevBallY) * t;
-          const nearZ = prevBallZ + segDz * t;
-
-          const isGk = p.role === 'gk';
-          const isDivingGk = isGk && (p.diveTimer > 0 || p.gkAction === 'smother');
-          const isPunchingGk = isGk && p.gkAction === 'punch' && p.gkActionTimer > 0;
-          const maxVertReach = isDivingGk || isPunchingGk ? 3.05 : isGk ? 2.5 : 1.55;
-          const verticalDiff = Math.abs(nearY - (p.y + (isGk ? 0.96 : BALL_RADIUS)));
-          if (verticalDiff > maxVertReach) continue;
-
-          const dist = Math.hypot(p.x - nearX, p.z - nearZ);
-          const reach = isDivingGk ? 2.32 : isPunchingGk ? 2.15 : isGk ? 1.7 : p.y > 0.2 ? 1.15 : 0.96;
-
-          if (dist < reach) {
-            if (isGk) {
-              const frontDir = p.team === 'player' ? 1 : -1;
-              const isRealShot = curBallSpeed > 8.5 || this.ballMagicShotTimer > 0;
-              const isMagicBlast = this.ballMagicShotTimer > 0;
-
-              // Aerial Box Punch-Out clears high crosses & lobs far upfield!
-              if (isPunchingGk || (nearY > 1.85 && p.y > 0.35)) {
-                const clearSide = Math.abs(nearZ) > 0.4 ? Math.sign(nearZ) : (Math.random() < 0.5 ? -1 : 1);
-                this.ballPos.x = nearX + frontDir * 0.65;
-                this.ballPos.y = Math.max(1.5, nearY);
-                this.ballPos.z = nearZ;
-                this.ballVel.x = frontDir * (14.5 + Math.random() * 3.8);
-                this.ballVel.z = clearSide * (5.2 + Math.random() * 3.4);
-                this.ballVel.y = 6.2 + Math.random() * 2.2;
-                this.ballMagicShotTimer = 0;
-                this.ballPickupLock = 0.28;
-                this.ballOwner = null;
-                p.gkAction = 'punch';
-                p.gkActionTimer = 0.38;
-                p.gkActionMaxTime = 0.38;
-                soundEngine.playSave(true);
-                this.spawnParticles(nearX, nearY, nearZ, '#fde047', 22, 6.5, 1.05);
-                this.bannerText = `USCITA DI PUGNO DI ${p.def.name.toUpperCase()}!`;
-                this.bannerTone = 'magic';
-                this.bannerTimer = 1.25;
-                break;
-              }
-
-              // Even upgraded keepers can occasionally be overpowered by a point-blank Magic Shot (harder to beat AI GK in late tournament rounds)
-              const aiScale = this.getTournamentAiScale();
-              const baseBreak =
-                this.config.difficulty === 'leggenda'
-                  ? 0.16
-                  : this.config.difficulty === 'incantatore'
-                  ? 0.22
-                  : 0.28;
-              const magicBreakChance =
-                p.team === 'ai'
-                  ? Math.max(0.08, baseBreak / aiScale.gkReflexMult)
-                  : baseBreak;
-              if (isMagicBlast && dist > 1.05 && Math.random() < magicBreakChance) {
-                this.ballVel.y = Math.max(this.ballVel.y, 2.2);
-                this.ballPickupLock = 0.24;
-                soundEngine.playSave(false);
-                this.spawnParticles(nearX, nearY, nearZ, '#fde047', 12, 4.8, 0.9);
-                break;
-              }
-
-              // High-velocity shots, magic blasts, or full-stretch dives trigger a spectacular fingertip parry!
-              const shouldParry =
-                isMagicBlast || curBallSpeed > 15.2 || (p.diveTimer > 0 && dist > 1.12);
-
-              if (shouldParry) {
-                const sideSign =
-                  Math.abs(nearZ) > 0.35
-                    ? Math.sign(nearZ)
-                    : p.diveDirZ || (Math.random() < 0.5 ? -1 : 1);
-                this.ballPos.x = nearX + frontDir * 0.45;
-                this.ballPos.y = Math.max(BALL_RADIUS + 0.15, nearY);
-                this.ballPos.z = nearZ;
-                this.ballVel.x = frontDir * (7.6 + Math.min(8.8, curBallSpeed * 0.35));
-                this.ballVel.z = sideSign * (6.4 + Math.random() * 3.6);
-                this.ballVel.y = 4.3 + Math.random() * 2.2;
-                this.ballMagicShotTimer = 0;
-                this.ballPickupLock = 0.26;
-                this.ballOwner = null;
-                p.kickTimer = 0.28;
-
-                const isMiracle = p.diveTimer > 0 || isMagicBlast || curBallSpeed > 19.5;
-                soundEngine.playSave(isMiracle);
-                this.spawnParticles(
-                  nearX,
-                  nearY,
-                  nearZ,
-                  isMiracle ? '#fde047' : '#38bdf8',
-                  isMiracle ? 24 : 14,
-                  isMiracle ? 6.8 : 4.8,
-                  1.1,
-                );
-                if (isMiracle) {
-                  this.bannerText =
-                    p.team === 'player'
-                      ? `PARATA MIRACOLOSA DI ${p.def.name.toUpperCase()}!`
-                      : `GRAN PARATA DI ${p.def.name.toUpperCase()}!`;
-                  this.bannerTone = 'magic';
-                  this.bannerTimer = 1.35;
-                }
-                break;
-              }
-
-              // Clean secure goalkeeper catch + step forward to launch throw / drop-kick
-              this.ballPos.x = nearX;
-              this.ballPos.y = Math.max(BALL_RADIUS, nearY);
-              this.ballPos.z = nearZ;
-              this.ballOwner = p;
-              this.ballMagicShotTimer = 0;
-              p.gkHoldTimer = 0.52;
-              p.gkAction = 'none';
-              p.gkActionTimer = 0;
-              if (isRealShot) {
-                soundEngine.playSave(isDivingGk);
-                this.spawnParticles(nearX, nearY, nearZ, '#38bdf8', 14, 4.6, 0.95);
-                this.bannerText = `PARATA DI ${p.def.name.toUpperCase()}!`;
-                this.bannerTone = 'info';
-                this.bannerTimer = 1.05;
-              }
-              break;
-            }
-
-            // Field player control
-            this.ballOwner = p;
-            if (p.team === 'player' && p.role !== 'gk') {
-              this.activePlayerIndex = i;
-            }
-            break;
-          }
-        }
-      }
-
-      if (!this.ballOwner) {
-        const inGoalMouthZ = Math.abs(this.ballPos.z) < GOAL_HALF_W - BALL_RADIUS * 0.35;
-        const inGoalHeight = this.ballPos.y < GOAL_HEIGHT;
-
-        if (this.ballPos.x > PITCH_HALF_W + BALL_RADIUS) {
-          if (inGoalMouthZ && inGoalHeight) {
-            this.scoreGoal('player');
-            return;
-          }
-          this.ballPos.x = PITCH_HALF_W - BALL_RADIUS;
-          soundEngine.playBounce(Math.abs(this.ballVel.x) * 0.08);
-          this.ballVel.x = -Math.abs(this.ballVel.x) * 0.78;
-        } else if (this.ballPos.x < -PITCH_HALF_W - BALL_RADIUS) {
-          if (inGoalMouthZ && inGoalHeight) {
-            this.scoreGoal('ai');
-            return;
-          }
-          this.ballPos.x = -PITCH_HALF_W + BALL_RADIUS;
-          soundEngine.playBounce(Math.abs(this.ballVel.x) * 0.08);
-          this.ballVel.x = Math.abs(this.ballVel.x) * 0.78;
-        }
       }
     }
 
@@ -5375,6 +5554,8 @@ export class MagiaSoccerEngine {
     this.goalPauseTimer = 1.38;
     this.goalPostRecordTimer = 0.56;
     this.ballOwner = null;
+    this.ballMagnetTarget = null;
+    this.ballMagnetTimer = 0;
     this.ballVel.x *= 0.28;
     this.ballVel.z *= 0.25;
     this.lastGoalTeam = scoringTeam;
@@ -5622,23 +5803,39 @@ export class MagiaSoccerEngine {
       dst.z = p.z;
       dst.yaw = rig.bodyPivot.rotation.y;
       dst.bodyY = rig.bodyPivot.position.y;
+      dst.bodyRoll = rig.bodyPivot.rotation.z;
+      dst.pelvisY = rig.pelvis.rotation.y;
+      dst.pelvisZ = rig.pelvis.rotation.z;
       dst.torsoX = rig.torso.rotation.x;
       dst.torsoY = rig.torso.rotation.y;
       dst.torsoZ = rig.torso.rotation.z;
+      dst.chestX = rig.chest.rotation.x;
+      dst.chestY = rig.chest.rotation.y;
+      dst.chestZ = rig.chest.rotation.z;
+      dst.neckX = rig.neck.rotation.x;
       dst.headX = rig.headGroup.rotation.x;
       dst.headY = rig.headGroup.rotation.y;
+      dst.hairX = rig.hairSwing.rotation.x;
+      dst.hairZ = rig.hairSwing.rotation.z;
       dst.legLX = rig.legL.rotation.x;
       dst.legRX = rig.legR.rotation.x;
+      dst.legLZ = rig.legL.rotation.z;
+      dst.legRZ = rig.legR.rotation.z;
       dst.kneeLX = rig.kneeL.rotation.x;
       dst.kneeRX = rig.kneeR.rotation.x;
+      dst.ankleLX = rig.ankleL.rotation.x;
+      dst.ankleRX = rig.ankleR.rotation.x;
       dst.armLX = rig.armL.rotation.x;
       dst.armRX = rig.armR.rotation.x;
       dst.armLZ = rig.armL.rotation.z;
       dst.armRZ = rig.armR.rotation.z;
       dst.elbowLX = rig.elbowL.rotation.x;
       dst.elbowRX = rig.elbowR.rotation.x;
+      dst.wristLX = rig.wristL.rotation.x;
+      dst.wristRX = rig.wristR.rotation.x;
       dst.wingLY = rig.wingL.rotation.y;
       dst.wingRY = rig.wingR.rotation.y;
+      dst.wingPitch = rig.wingL.rotation.x;
       dst.auraOpacity = (rig.auraMesh.material as THREE.MeshBasicMaterial).opacity;
       dst.shadowScale = rig.shadowMesh.scale.x;
       dst.shadowOpacity = (rig.shadowMesh.material as THREE.MeshBasicMaterial).opacity;
@@ -5724,23 +5921,41 @@ export class MagiaSoccerEngine {
       rig.root.position.set(px, 0, pz);
       rig.bodyPivot.rotation.y = lerpAngle(pa.yaw, pb.yaw, alpha);
       rig.bodyPivot.position.y = THREE.MathUtils.lerp(pa.bodyY, pb.bodyY, alpha);
+      rig.bodyPivot.rotation.z = THREE.MathUtils.lerp(pa.bodyRoll, pb.bodyRoll, alpha);
+      rig.pelvis.rotation.y = THREE.MathUtils.lerp(pa.pelvisY, pb.pelvisY, alpha);
+      rig.pelvis.rotation.z = THREE.MathUtils.lerp(pa.pelvisZ, pb.pelvisZ, alpha);
       rig.torso.rotation.x = THREE.MathUtils.lerp(pa.torsoX, pb.torsoX, alpha);
       rig.torso.rotation.y = THREE.MathUtils.lerp(pa.torsoY, pb.torsoY, alpha);
       rig.torso.rotation.z = THREE.MathUtils.lerp(pa.torsoZ, pb.torsoZ, alpha);
+      rig.chest.rotation.x = THREE.MathUtils.lerp(pa.chestX, pb.chestX, alpha);
+      rig.chest.rotation.y = THREE.MathUtils.lerp(pa.chestY, pb.chestY, alpha);
+      rig.chest.rotation.z = THREE.MathUtils.lerp(pa.chestZ, pb.chestZ, alpha);
+      rig.neck.rotation.x = THREE.MathUtils.lerp(pa.neckX, pb.neckX, alpha);
       rig.headGroup.rotation.x = THREE.MathUtils.lerp(pa.headX, pb.headX, alpha);
       rig.headGroup.rotation.y = THREE.MathUtils.lerp(pa.headY, pb.headY, alpha);
+      rig.hairSwing.rotation.x = THREE.MathUtils.lerp(pa.hairX, pb.hairX, alpha);
+      rig.hairSwing.rotation.z = THREE.MathUtils.lerp(pa.hairZ, pb.hairZ, alpha);
       rig.legL.rotation.x = THREE.MathUtils.lerp(pa.legLX, pb.legLX, alpha);
       rig.legR.rotation.x = THREE.MathUtils.lerp(pa.legRX, pb.legRX, alpha);
+      rig.legL.rotation.z = THREE.MathUtils.lerp(pa.legLZ, pb.legLZ, alpha);
+      rig.legR.rotation.z = THREE.MathUtils.lerp(pa.legRZ, pb.legRZ, alpha);
       rig.kneeL.rotation.x = THREE.MathUtils.lerp(pa.kneeLX, pb.kneeLX, alpha);
       rig.kneeR.rotation.x = THREE.MathUtils.lerp(pa.kneeRX, pb.kneeRX, alpha);
+      rig.ankleL.rotation.x = THREE.MathUtils.lerp(pa.ankleLX, pb.ankleLX, alpha);
+      rig.ankleR.rotation.x = THREE.MathUtils.lerp(pa.ankleRX, pb.ankleRX, alpha);
       rig.armL.rotation.x = THREE.MathUtils.lerp(pa.armLX, pb.armLX, alpha);
       rig.armR.rotation.x = THREE.MathUtils.lerp(pa.armRX, pb.armRX, alpha);
       rig.armL.rotation.z = THREE.MathUtils.lerp(pa.armLZ, pb.armLZ, alpha);
       rig.armR.rotation.z = THREE.MathUtils.lerp(pa.armRZ, pb.armRZ, alpha);
       rig.elbowL.rotation.x = THREE.MathUtils.lerp(pa.elbowLX, pb.elbowLX, alpha);
       rig.elbowR.rotation.x = THREE.MathUtils.lerp(pa.elbowRX, pb.elbowRX, alpha);
+      rig.wristL.rotation.x = THREE.MathUtils.lerp(pa.wristLX, pb.wristLX, alpha);
+      rig.wristR.rotation.x = THREE.MathUtils.lerp(pa.wristRX, pb.wristRX, alpha);
       rig.wingL.rotation.y = THREE.MathUtils.lerp(pa.wingLY, pb.wingLY, alpha);
       rig.wingR.rotation.y = THREE.MathUtils.lerp(pa.wingRY, pb.wingRY, alpha);
+      const wp = THREE.MathUtils.lerp(pa.wingPitch, pb.wingPitch, alpha);
+      rig.wingL.rotation.x = wp;
+      rig.wingR.rotation.x = wp;
 
       // Hide ground selection ring during TV replay for maximum realism
       (rig.ringMesh.material as THREE.MeshBasicMaterial).opacity = 0;
@@ -6019,239 +6234,456 @@ export class MagiaSoccerEngine {
         p.animPhase += dt * 2.2;
       }
 
-      // Articulated 3D kinematics: stride, flight/jump, slide tackle, knee & elbow bend, torso twist, head gaze, kick, cast, wing flap
+      // Compute natural lateral banking roll into sharp turns (zero GC)
+      let yawDelta = p.yaw - p.prevYaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      p.prevYaw = p.yaw;
+      const safeDt = Math.max(0.004, dt);
+      const rawBank = THREE.MathUtils.clamp(
+        -(yawDelta / safeDt) * Math.min(1, speed * 0.14) * 0.055,
+        -0.24,
+        0.24,
+      );
+      p.turnRoll = THREE.MathUtils.damp(p.turnRoll, rawBank, 10, dt);
+
+      // Zero-GC biomechanical target pose variables for all 18 articulated joints
+      let tBodyY = p.y;
+      let tBodyRoll = p.turnRoll;
+      let tPelvisY = 0;
+      let tPelvisZ = 0;
+      let tTorsoX = 0;
+      let tTorsoY = 0;
+      let tTorsoZ = 0;
+      let tChestX = 0;
+      let tChestY = 0;
+      let tChestZ = 0;
+      let tLegLX = 0;
+      let tLegRX = 0;
+      let tLegLZ = -0.04;
+      let tLegRZ = 0.04;
+      let tKneeLX = 0.08;
+      let tKneeRX = 0.08;
+      let tAnkleLX = 0;
+      let tAnkleRX = 0;
+      let tArmLX = 0;
+      let tArmRX = 0;
+      let tArmLZ = -0.18;
+      let tArmRZ = 0.18;
+      let tElbowLX = -0.24;
+      let tElbowRX = -0.24;
+      let tWristLX = 0;
+      let tWristRX = 0;
+      let poseLambda = 16;
+
       if (p.stunTimer > 0) {
-        rig.bodyPivot.position.y = p.y;
-        rig.torso.rotation.x = 0.12;
-        rig.torso.rotation.y = 0;
-        rig.torso.rotation.z = Math.sin(elapsed * 18) * 0.18;
-        rig.legL.rotation.x = 0;
-        rig.legR.rotation.x = 0;
-        rig.kneeL.rotation.x = 0.2;
-        rig.kneeR.rotation.x = 0.2;
-        rig.elbowL.rotation.x = -0.35;
-        rig.elbowR.rotation.x = -0.35;
+        const wobble = Math.sin(elapsed * 16 + i);
+        tBodyY = p.y;
+        tBodyRoll = wobble * 0.12;
+        tTorsoX = 0.14;
+        tTorsoZ = wobble * 0.16;
+        tChestX = 0.1;
+        tChestZ = -wobble * 0.1;
+        tKneeLX = 0.24;
+        tKneeRX = 0.24;
+        tAnkleLX = -0.12;
+        tAnkleRX = -0.12;
+        tArmLZ = -0.45;
+        tArmRZ = 0.45;
+        tElbowLX = -0.42;
+        tElbowRX = -0.42;
+        tWristLX = 0.25;
+        tWristRX = 0.25;
       } else if (p.role === 'gk' && p.gkAction === 'smother' && p.gkActionTimer > 0) {
-        // Low forward 1v1 smothering lunge reaching out to grab the ball at the attacker's feet
         const smArc = Math.sin((p.gkActionTimer / Math.max(0.1, p.gkActionMaxTime)) * Math.PI);
-        rig.bodyPivot.position.y = p.y - 0.32 * smArc;
-        rig.torso.rotation.x = 1.12 * smArc;
-        rig.torso.rotation.y = 0;
-        rig.torso.rotation.z = 0.14 * smArc;
-        rig.armL.rotation.x = -2.25 * smArc;
-        rig.armR.rotation.x = -2.25 * smArc;
-        rig.armL.rotation.z = -0.35 * smArc;
-        rig.armR.rotation.z = 0.35 * smArc;
-        rig.elbowL.rotation.x = -0.18;
-        rig.elbowR.rotation.x = -0.18;
-        rig.legL.rotation.x = 0.65 * smArc;
-        rig.legR.rotation.x = 0.32 * smArc;
-        rig.kneeL.rotation.x = 0.45 * smArc;
-        rig.kneeR.rotation.x = 0.85 * smArc;
+        poseLambda = 24;
+        tBodyY = p.y - 0.32 * smArc;
+        tTorsoX = 0.58 * smArc;
+        tChestX = 0.56 * smArc;
+        tChestZ = 0.14 * smArc;
+        tArmLX = -2.22 * smArc;
+        tArmRX = -2.22 * smArc;
+        tArmLZ = -0.34 * smArc;
+        tArmRZ = 0.34 * smArc;
+        tElbowLX = -0.16;
+        tElbowRX = -0.16;
+        tWristLX = -0.35 * smArc;
+        tWristRX = -0.35 * smArc;
+        tLegLX = 0.65 * smArc;
+        tLegRX = 0.32 * smArc;
+        tKneeLX = 0.45 * smArc;
+        tKneeRX = 0.88 * smArc;
+        tAnkleLX = 0.48 * smArc;
+        tAnkleRX = 0.36 * smArc;
       } else if (p.role === 'gk' && p.gkAction === 'punch' && p.gkActionTimer > 0) {
-        // Aerial goalkeeper fist punch-out with raised knee protection
         const pArc = Math.sin((p.gkActionTimer / Math.max(0.1, p.gkActionMaxTime)) * Math.PI);
-        rig.bodyPivot.position.y = p.y + 0.12 * pArc;
-        rig.torso.rotation.x = -0.16 * pArc;
-        rig.torso.rotation.y = -0.28 * pArc;
-        rig.torso.rotation.z = -0.15 * pArc;
-        rig.armR.rotation.x = -2.75 * pArc;
-        rig.armR.rotation.z = 0.35 * pArc;
-        rig.elbowR.rotation.x = -0.12;
-        rig.armL.rotation.x = -0.65 * pArc;
-        rig.armL.rotation.z = -0.95 * pArc;
-        rig.elbowL.rotation.x = -0.65;
-        rig.legL.rotation.x = -0.95 * pArc;
-        rig.kneeL.rotation.x = 1.35 * pArc;
-        rig.legR.rotation.x = 0.25 * pArc;
-        rig.kneeR.rotation.x = 0.22;
+        poseLambda = 24;
+        tBodyY = p.y + 0.12 * pArc;
+        tPelvisY = 0.16 * pArc;
+        tTorsoX = -0.08 * pArc;
+        tChestX = -0.1 * pArc;
+        tChestY = -0.32 * pArc;
+        tChestZ = -0.16 * pArc;
+        tArmRX = -2.75 * pArc;
+        tArmRZ = 0.32 * pArc;
+        tElbowRX = -0.1;
+        tWristRX = -0.22 * pArc;
+        tArmLX = -0.65 * pArc;
+        tArmLZ = -0.95 * pArc;
+        tElbowLX = -0.68;
+        tLegLX = -0.95 * pArc;
+        tKneeLX = 1.38 * pArc;
+        tAnkleLX = 0.48 * pArc;
+        tLegRX = 0.25 * pArc;
+        tKneeRX = 0.22;
+        tAnkleRX = 0.42 * pArc;
       } else if (p.role === 'gk' && p.gkAction === 'throw' && p.gkActionTimer > 0) {
-        // Overarm goalkeeper sling-throw follow-through
         const tProg = 1 - p.gkActionTimer / Math.max(0.1, p.gkActionMaxTime);
         const tArc = Math.sin(tProg * Math.PI);
-        rig.bodyPivot.position.y = p.y + 0.05 * tArc;
-        rig.torso.rotation.x = 0.22 * tArc;
-        rig.torso.rotation.y = (0.45 - tProg * 0.95) * 0.85;
-        rig.torso.rotation.z = 0.14 * tArc;
-        rig.armR.rotation.x = -2.55 + tProg * 2.15;
-        rig.armR.rotation.z = 0.45;
-        rig.elbowR.rotation.x = -0.25;
-        rig.armL.rotation.x = 0.45 * tArc;
-        rig.armL.rotation.z = -0.52;
-        rig.elbowL.rotation.x = -0.5;
-        rig.legL.rotation.x = -0.45 * tArc;
-        rig.legR.rotation.x = 0.35 * tArc;
-        rig.kneeL.rotation.x = 0.35;
-        rig.kneeR.rotation.x = 0.25;
+        poseLambda = 24;
+        tBodyY = p.y + 0.05 * tArc;
+        tPelvisY = (0.25 - tProg * 0.5) * 0.65;
+        tTorsoX = 0.1 * tArc;
+        tChestX = 0.16 * tArc;
+        tChestY = (0.48 - tProg * 1.02) * 0.82;
+        tChestZ = 0.14 * tArc;
+        tArmRX = -2.55 + tProg * 2.25;
+        tArmRZ = 0.44;
+        tElbowRX = -0.22 - (1 - tProg) * 0.4;
+        tWristRX = -0.45 + tProg * 0.95;
+        tArmLX = 0.45 * tArc;
+        tArmLZ = -0.54;
+        tElbowLX = -0.5;
+        tLegLX = -0.48 * tArc;
+        tLegRX = 0.36 * tArc;
+        tKneeLX = 0.36;
+        tKneeRX = 0.26;
+        tAnkleLX = -0.15;
+        tAnkleRX = 0.35 * tArc;
       } else if (p.role === 'gk' && p.gkAction === 'dropkick' && p.gkActionTimer > 0) {
-        // Powerful long drop-kick / punt swing
         const dkArc = Math.sin((p.gkActionTimer / Math.max(0.1, p.gkActionMaxTime)) * Math.PI);
-        rig.bodyPivot.position.y = p.y + 0.14 * dkArc;
-        rig.torso.rotation.x = -0.26 * dkArc;
-        rig.torso.rotation.y = -0.34 * dkArc;
-        rig.torso.rotation.z = -0.14 * dkArc;
-        rig.legR.rotation.x = -1.48 * dkArc;
-        rig.kneeR.rotation.x = 0.16 * dkArc;
-        rig.legL.rotation.x = 0.28 * dkArc;
-        rig.kneeL.rotation.x = 0.24;
-        rig.armL.rotation.x = -0.82 * dkArc;
-        rig.armR.rotation.x = 0.65 * dkArc;
-        rig.armL.rotation.z = -0.85 * dkArc;
-        rig.armR.rotation.z = 0.72 * dkArc;
-        rig.elbowL.rotation.x = -0.4;
-        rig.elbowR.rotation.x = -0.4;
+        poseLambda = 26;
+        tBodyY = p.y + 0.14 * dkArc;
+        tPelvisY = -0.24 * dkArc;
+        tTorsoX = -0.12 * dkArc;
+        tChestX = -0.18 * dkArc;
+        tChestY = 0.28 * dkArc;
+        tChestZ = -0.14 * dkArc;
+        tLegRX = -1.52 * dkArc;
+        tKneeRX = 0.16 * dkArc;
+        tAnkleRX = 0.62 * dkArc;
+        tLegLX = 0.28 * dkArc;
+        tKneeLX = 0.24;
+        tAnkleLX = -0.16 * dkArc;
+        tArmLX = -0.82 * dkArc;
+        tArmRX = 0.65 * dkArc;
+        tArmLZ = -0.88 * dkArc;
+        tArmRZ = 0.72 * dkArc;
+        tElbowLX = -0.42;
+        tElbowRX = -0.42;
+        tWristLX = -0.2;
+        tWristRX = 0.2;
       } else if (p.role === 'gk' && p.diveTimer > 0) {
-        // Acrobatic full-stretch goalkeeper diving save animation
         const diveArc = Math.sin((p.diveTimer / 0.52) * Math.PI);
         const sideSign = p.team === 'player' ? -p.diveDirZ : p.diveDirZ;
-        rig.bodyPivot.position.y = p.y + 0.24 * diveArc;
-        rig.torso.rotation.x = 0.14 * diveArc;
-        rig.torso.rotation.y = sideSign * 0.18 * diveArc;
-        rig.torso.rotation.z = sideSign * 1.28 * diveArc;
-        rig.armL.rotation.z = -2.72 * diveArc;
-        rig.armR.rotation.z = 2.72 * diveArc;
-        rig.armL.rotation.x = -0.35 * diveArc;
-        rig.armR.rotation.x = -0.35 * diveArc;
-        rig.elbowL.rotation.x = -0.15;
-        rig.elbowR.rotation.x = -0.15;
-        rig.legL.rotation.x = 0.28 * diveArc;
-        rig.legR.rotation.x = -0.22 * diveArc;
-        rig.kneeL.rotation.x = 0.55 * diveArc;
-        rig.kneeR.rotation.x = 0.32 * diveArc;
+        poseLambda = 24;
+        tBodyY = p.y + 0.24 * diveArc;
+        tBodyRoll = sideSign * 0.92 * diveArc;
+        tTorsoX = 0.08 * diveArc;
+        tChestX = 0.08 * diveArc;
+        tChestY = sideSign * 0.2 * diveArc;
+        tChestZ = sideSign * 0.42 * diveArc;
+        tArmLZ = -2.72 * diveArc;
+        tArmRZ = 2.72 * diveArc;
+        tArmLX = -0.35 * diveArc;
+        tArmRX = -0.35 * diveArc;
+        tElbowLX = -0.14;
+        tElbowRX = -0.14;
+        tWristLX = -0.3 * diveArc;
+        tWristRX = -0.3 * diveArc;
+        tLegLX = 0.28 * diveArc;
+        tLegRX = -0.22 * diveArc;
+        tKneeLX = 0.58 * diveArc;
+        tKneeRX = 0.34 * diveArc;
+        tAnkleLX = 0.46 * diveArc;
+        tAnkleRX = 0.42 * diveArc;
       } else if (p.role === 'gk' && this.ballOwner === p) {
-        // Goalkeeper securely cradling the ball in both hands while advancing to launch
-        const stride = isMoving ? Math.sin(p.animPhase) * 0.55 : 0;
-        rig.bodyPivot.position.y = p.y + Math.abs(Math.cos(p.animPhase)) * (isMoving ? 0.05 : 0.015);
-        rig.torso.rotation.x = 0.08;
-        rig.torso.rotation.y = 0;
-        rig.torso.rotation.z = 0;
-        rig.armL.rotation.x = -1.05;
-        rig.armR.rotation.x = -1.05;
-        rig.armL.rotation.z = 0.24;
-        rig.armR.rotation.z = -0.24;
-        rig.elbowL.rotation.x = -1.05;
-        rig.elbowR.rotation.x = -1.05;
-        rig.legL.rotation.x = stride;
-        rig.legR.rotation.x = -stride;
-        rig.kneeL.rotation.x = Math.max(0, -stride) * 0.55 + 0.12;
-        rig.kneeR.rotation.x = Math.max(0, stride) * 0.55 + 0.12;
+        const stride = isMoving ? Math.sin(p.animPhase) * 0.52 : 0;
+        tBodyY = p.y + Math.abs(Math.cos(p.animPhase)) * (isMoving ? 0.05 : 0.015);
+        tPelvisY = stride * 0.14;
+        tTorsoX = 0.06;
+        tChestX = 0.08;
+        tArmLX = -1.02;
+        tArmRX = -1.02;
+        tArmLZ = 0.24;
+        tArmRZ = -0.24;
+        tElbowLX = -1.08;
+        tElbowRX = -1.08;
+        tWristLX = -0.28;
+        tWristRX = -0.28;
+        tLegLX = stride;
+        tLegRX = -stride;
+        tKneeLX = Math.max(0, -stride) * 0.58 + 0.14;
+        tKneeRX = Math.max(0, stride) * 0.58 + 0.14;
+        tAnkleLX = stride * 0.32;
+        tAnkleRX = -stride * 0.32;
       } else if (p.slideTimer > 0) {
         const s = Math.sin((p.slideTimer / 0.44) * Math.PI);
-        rig.bodyPivot.position.y = p.y - 0.34 * s;
-        rig.torso.rotation.x = -0.78 * s;
-        rig.torso.rotation.y = -0.22 * s;
-        rig.torso.rotation.z = 0.14 * s;
-        rig.legR.rotation.x = -1.38 * s;
-        rig.kneeR.rotation.x = 0.08;
-        rig.legL.rotation.x = 0.42 * s;
-        rig.kneeL.rotation.x = 1.35 * s;
-        rig.armL.rotation.z = -1.05 * s;
-        rig.armR.rotation.z = 1.05 * s;
-        rig.armL.rotation.x = 0.35 * s;
-        rig.armR.rotation.x = -0.25 * s;
-        rig.elbowL.rotation.x = -0.45 * s;
-        rig.elbowR.rotation.x = -0.55 * s;
+        poseLambda = 24;
+        tBodyY = p.y - 0.34 * s;
+        tBodyRoll = 0.18 * s;
+        tPelvisY = -0.22 * s;
+        tTorsoX = -0.44 * s;
+        tChestX = -0.36 * s;
+        tChestY = 0.18 * s;
+        tLegRX = -1.4 * s;
+        tKneeRX = 0.08;
+        tAnkleRX = 0.56 * s;
+        tLegLX = 0.44 * s;
+        tKneeLX = 1.38 * s;
+        tAnkleLX = 0.42 * s;
+        tArmLZ = -1.08 * s;
+        tArmRZ = 1.08 * s;
+        tArmLX = 0.35 * s;
+        tArmRX = -0.25 * s;
+        tElbowLX = -0.45 * s;
+        tElbowRX = -0.55 * s;
+        tWristLX = 0.3 * s;
+        tWristRX = -0.2 * s;
       } else if (p.castTimer > 0) {
-        rig.bodyPivot.position.y = p.y + 0.32 + Math.sin(elapsed * 14) * 0.06;
-        rig.torso.rotation.x = -0.15;
-        rig.torso.rotation.y = 0;
-        rig.torso.rotation.z = 0;
-        rig.armL.rotation.z = -2.4;
-        rig.armR.rotation.z = 2.4;
-        rig.elbowL.rotation.x = -0.3;
-        rig.elbowR.rotation.x = -0.3;
-        rig.legL.rotation.x = 0.25;
-        rig.legR.rotation.x = -0.25;
-        rig.kneeL.rotation.x = 0.45;
-        rig.kneeR.rotation.x = 0.3;
+        poseLambda = 20;
+        tBodyY = p.y + 0.32 + Math.sin(elapsed * 14) * 0.06;
+        tTorsoX = -0.08;
+        tChestX = -0.14;
+        tArmLZ = -2.42;
+        tArmRZ = 2.42;
+        tArmLX = -0.18;
+        tArmRX = -0.18;
+        tElbowLX = -0.28;
+        tElbowRX = -0.28;
+        tWristLX = -0.42;
+        tWristRX = -0.42;
+        tLegLX = 0.24;
+        tLegRX = -0.24;
+        tKneeLX = 0.48;
+        tKneeRX = 0.32;
+        tAnkleLX = 0.45;
+        tAnkleRX = 0.45;
       } else if (p.kickTimer > 0) {
-        const k = p.kickTimer / 0.36;
-        const kickArc = Math.sin(k * Math.PI);
-        rig.bodyPivot.position.y = p.y + 0.06;
-        rig.torso.rotation.x = 0.18;
-        rig.torso.rotation.y = -kickArc * 0.28;
-        rig.torso.rotation.z = 0;
-        rig.legR.rotation.x = -kickArc * 1.15;
-        rig.kneeR.rotation.x = kickArc * 0.35;
-        rig.legL.rotation.x = 0.2;
-        rig.kneeL.rotation.x = 0.25;
-        rig.armL.rotation.x = -0.65;
-        rig.armR.rotation.x = 0.55;
-        rig.armL.rotation.z = -0.24;
-        rig.armR.rotation.z = 0.24;
-        rig.elbowL.rotation.x = -0.75;
-        rig.elbowR.rotation.x = -0.55;
+        // Two-phase realistic football strike: quick wind-up -> whip follow-through with locked instep
+        const kProg = 1 - p.kickTimer / 0.36;
+        const strikeWave = Math.sin(kProg * Math.PI);
+        const followSwing = kProg < 0.25 ? -0.45 : strikeWave;
+        poseLambda = 28;
+        tBodyY = p.y + 0.06 * strikeWave;
+        tBodyRoll = -0.14 * strikeWave;
+        tPelvisY = -0.32 * followSwing;
+        tTorsoX = 0.1;
+        tChestX = 0.12 - strikeWave * 0.1;
+        tChestY = 0.44 * followSwing;
+        tLegRX = -1.24 * followSwing;
+        tKneeRX = kProg < 0.25 ? 1.05 : 0.18 + (1 - strikeWave) * 0.25;
+        tAnkleRX = kProg < 0.25 ? 0.25 : 0.64 * strikeWave;
+        tLegLX = 0.24 * strikeWave;
+        tKneeLX = 0.28;
+        tAnkleLX = -0.18;
+        tArmLX = -0.82 * strikeWave;
+        tArmRX = 0.65 * strikeWave;
+        tArmLZ = -0.48;
+        tArmRZ = 0.36;
+        tElbowLX = -0.78;
+        tElbowRX = -0.58;
+        tWristLX = -0.22;
+        tWristRX = 0.22;
       } else if (p.y > 0.14) {
-        // Fairy Jump & Wing Flight aerial glide pose
-        const hoverBob = p.isFlying ? Math.sin(elapsed * 10 + i) * 0.05 : 0;
-        rig.bodyPivot.position.y = p.y + hoverBob;
-        rig.torso.rotation.x = p.isFlying ? 0.32 + Math.min(0.22, speed * 0.03) : 0.14;
-        rig.torso.rotation.y = 0;
-        rig.torso.rotation.z = 0;
-        rig.legL.rotation.x = 0.34;
-        rig.legR.rotation.x = 0.18;
-        rig.kneeL.rotation.x = 0.55;
-        rig.kneeR.rotation.x = 0.72;
-        rig.armL.rotation.x = -0.35;
-        rig.armR.rotation.x = -0.35;
-        rig.armL.rotation.z = -0.92;
-        rig.armR.rotation.z = 0.92;
-        rig.elbowL.rotation.x = -0.4;
-        rig.elbowR.rotation.x = -0.4;
+        // Graceful aerial jump & fairy wing-flight glide with arched upper spine and pointed toes
+        const hoverBob = p.isFlying ? Math.sin(elapsed * 10 + i) * 0.055 : 0;
+        const flyLean = p.isFlying ? 0.22 + Math.min(0.18, speed * 0.025) : 0.09;
+        tBodyY = p.y + hoverBob;
+        tTorsoX = flyLean;
+        tChestX = p.isFlying ? 0.18 - Math.min(0.08, p.vy * 0.02) : 0.08;
+        tLegLX = 0.36 + (p.isFlying ? Math.sin(elapsed * 6 + i) * 0.08 : 0);
+        tLegRX = 0.18 - (p.isFlying ? Math.sin(elapsed * 6 + i) * 0.08 : 0);
+        tLegLZ = -0.06;
+        tLegRZ = 0.06;
+        tKneeLX = 0.56;
+        tKneeRX = 0.78;
+        tAnkleLX = 0.54;
+        tAnkleRX = 0.58;
+        tArmLX = -0.32;
+        tArmRX = -0.32;
+        tArmLZ = p.isFlying ? -1.04 : -0.84;
+        tArmRZ = p.isFlying ? 1.04 : 0.84;
+        tElbowLX = -0.38;
+        tElbowRX = -0.38;
+        tWristLX = -0.28;
+        tWristRX = -0.28;
       } else if (isMoving) {
+        // Biomechanical athletic running cycle with pelvic counter-twist, knee lift & ankle push-off
         const stride = Math.sin(p.animPhase);
-        const strideAmp = Math.min(0.85, speed * 0.14);
-        rig.bodyPivot.position.y = Math.abs(Math.cos(p.animPhase)) * 0.07;
-        rig.torso.rotation.x = Math.min(0.24, speed * 0.04);
-        rig.torso.rotation.y = -stride * strideAmp * 0.18;
-        rig.torso.rotation.z = 0;
-        rig.legL.rotation.x = stride * strideAmp;
-        rig.legR.rotation.x = -stride * strideAmp;
-        rig.kneeL.rotation.x = Math.max(0, -stride) * 0.72;
-        rig.kneeR.rotation.x = Math.max(0, stride) * 0.72;
-        rig.armL.rotation.x = -stride * strideAmp * 0.85;
-        rig.armR.rotation.x = stride * strideAmp * 0.85;
-        rig.armL.rotation.z = -0.18;
-        rig.armR.rotation.z = 0.18;
-        rig.elbowL.rotation.x = -0.58 - Math.max(0, -stride) * 0.45;
-        rig.elbowR.rotation.x = -0.58 - Math.max(0, stride) * 0.45;
+        const cosPhase = Math.cos(p.animPhase);
+        const speedNorm = Math.min(1, speed / 9.2);
+        const strideAmp = Math.min(0.96, 0.28 + speedNorm * 0.68);
+        const dashBonus = p.dashTimer > 0 ? 1.18 : 1.0;
+
+        tBodyY = Math.abs(cosPhase) * (0.045 + speedNorm * 0.055);
+        tPelvisY = stride * strideAmp * 0.24;
+        tPelvisZ = -cosPhase * (0.045 + speedNorm * 0.04);
+
+        tTorsoX = (0.08 + speedNorm * 0.16) * dashBonus;
+        tTorsoY = -stride * strideAmp * 0.12;
+        tChestX = (0.06 + speedNorm * 0.12) * dashBonus;
+        tChestY = -stride * strideAmp * 0.26;
+        tChestZ = cosPhase * (0.03 + speedNorm * 0.035);
+
+        tLegLX = stride * strideAmp;
+        tLegRX = -stride * strideAmp;
+        tLegLZ = -0.03;
+        tLegRZ = 0.03;
+
+        // Sharp knee flexion on recovery swing + clean extension before foot strike
+        const recL = Math.max(0, -stride * 0.65 + cosPhase * 0.55);
+        const recR = Math.max(0, stride * 0.65 - cosPhase * 0.55);
+        tKneeLX = 0.1 + recL * (0.65 + speedNorm * 0.52);
+        tKneeRX = 0.1 + recR * (0.65 + speedNorm * 0.52);
+
+        // Ankle plantarflexion push-off on backswing, dorsiflexion toes-up during forward swing
+        tAnkleLX = stride > 0 ? stride * 0.46 : stride * 0.24 - 0.1;
+        tAnkleRX = -stride > 0 ? -stride * 0.46 : -stride * 0.24 - 0.1;
+
+        tArmLX = -stride * strideAmp * 0.92;
+        tArmRX = stride * strideAmp * 0.92;
+        tArmLZ = -0.18 - speedNorm * 0.08;
+        tArmRZ = 0.18 + speedNorm * 0.08;
+        tElbowLX = -0.68 - Math.max(0, -stride) * (0.48 + speedNorm * 0.22);
+        tElbowRX = -0.68 - Math.max(0, stride) * (0.48 + speedNorm * 0.22);
+        tWristLX = -0.12 + stride * 0.16;
+        tWristRX = -0.12 - stride * 0.16;
+      } else if (p.role === 'gk') {
+        // Athletic crouched goalkeeper ready-stance on balls of feet with poised gloves
+        const bounce = Math.sin(p.animPhase * 1.4);
+        tBodyY = -0.08 + Math.abs(bounce) * 0.025;
+        tPelvisZ = bounce * 0.025;
+        tTorsoX = 0.14;
+        tChestX = 0.14;
+        tLegLX = -0.18;
+        tLegRX = -0.18;
+        tLegLZ = -0.16;
+        tLegRZ = 0.16;
+        tKneeLX = 0.42;
+        tKneeRX = 0.42;
+        tAnkleLX = -0.22;
+        tAnkleRX = -0.22;
+        tArmLX = -0.62;
+        tArmRX = -0.62;
+        tArmLZ = -0.44;
+        tArmRZ = 0.44;
+        tElbowLX = -0.92;
+        tElbowRX = -0.92;
+        tWristLX = -0.32;
+        tWristRX = -0.32;
       } else {
-        // Breathing idle stance
-        rig.bodyPivot.position.y = Math.sin(p.animPhase) * 0.02;
-        rig.torso.rotation.x = 0;
-        rig.torso.rotation.y = Math.sin(p.animPhase * 0.5) * 0.04;
-        rig.torso.rotation.z = 0;
-        rig.legL.rotation.x = 0.04;
-        rig.legR.rotation.x = -0.04;
-        rig.kneeL.rotation.x = 0.08;
-        rig.kneeR.rotation.x = 0.08;
-        rig.armL.rotation.x = 0;
-        rig.armR.rotation.x = 0;
-        rig.armL.rotation.z = -0.18;
-        rig.armR.rotation.z = 0.18;
-        rig.elbowL.rotation.x = -0.22;
-        rig.elbowR.rotation.x = -0.22;
+        // Natural athletic breathing idle stance
+        const breath = Math.sin(p.animPhase);
+        tBodyY = breath * 0.018;
+        tPelvisZ = Math.sin(p.animPhase * 0.5) * 0.02;
+        tTorsoX = 0.02;
+        tChestX = 0.02 + breath * 0.028;
+        tChestY = Math.sin(p.animPhase * 0.5) * 0.045;
+        tLegLX = 0.04;
+        tLegRX = -0.04;
+        tLegLZ = -0.05;
+        tLegRZ = 0.05;
+        tKneeLX = 0.09;
+        tKneeRX = 0.09;
+        tAnkleLX = -0.05;
+        tAnkleRX = -0.05;
+        tArmLX = breath * 0.03;
+        tArmRX = -breath * 0.03;
+        tArmLZ = -0.18 - breath * 0.02;
+        tArmRZ = 0.18 + breath * 0.02;
+        tElbowLX = -0.24;
+        tElbowRX = -0.24;
+        tWristLX = -0.06;
+        tWristRX = -0.06;
       }
 
-      // Natural head gaze tracking toward the ball (zero allocations)
+      if (p.distractTimer > 0 && p.stunTimer <= 0 && p.slideTimer <= 0) {
+        tChestZ += Math.sin(elapsed * 14 + i) * 0.22;
+        if (Math.random() < 0.25) {
+          this.spawnParticles(p.x, p.y + 1.85, p.z, '#f0abfc', 1, 1.5, 0.55);
+        }
+      }
+
+      // Smoothly damp every joint to its target pose so state transitions are 100% fluid!
+      rig.bodyPivot.position.y = THREE.MathUtils.damp(rig.bodyPivot.position.y, tBodyY, poseLambda, dt);
+      rig.bodyPivot.rotation.z = THREE.MathUtils.damp(rig.bodyPivot.rotation.z, tBodyRoll, 12, dt);
+      rig.pelvis.rotation.y = THREE.MathUtils.damp(rig.pelvis.rotation.y, tPelvisY, poseLambda, dt);
+      rig.pelvis.rotation.z = THREE.MathUtils.damp(rig.pelvis.rotation.z, tPelvisZ, poseLambda, dt);
+      rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, tTorsoX, poseLambda, dt);
+      rig.torso.rotation.y = THREE.MathUtils.damp(rig.torso.rotation.y, tTorsoY, poseLambda, dt);
+      rig.torso.rotation.z = THREE.MathUtils.damp(rig.torso.rotation.z, tTorsoZ, poseLambda, dt);
+      rig.chest.rotation.x = THREE.MathUtils.damp(rig.chest.rotation.x, tChestX, poseLambda, dt);
+      rig.chest.rotation.y = THREE.MathUtils.damp(rig.chest.rotation.y, tChestY, poseLambda, dt);
+      rig.chest.rotation.z = THREE.MathUtils.damp(rig.chest.rotation.z, tChestZ, poseLambda, dt);
+      rig.legL.rotation.x = THREE.MathUtils.damp(rig.legL.rotation.x, tLegLX, poseLambda, dt);
+      rig.legR.rotation.x = THREE.MathUtils.damp(rig.legR.rotation.x, tLegRX, poseLambda, dt);
+      rig.legL.rotation.z = THREE.MathUtils.damp(rig.legL.rotation.z, tLegLZ, poseLambda, dt);
+      rig.legR.rotation.z = THREE.MathUtils.damp(rig.legR.rotation.z, tLegRZ, poseLambda, dt);
+      rig.kneeL.rotation.x = THREE.MathUtils.damp(rig.kneeL.rotation.x, tKneeLX, poseLambda, dt);
+      rig.kneeR.rotation.x = THREE.MathUtils.damp(rig.kneeR.rotation.x, tKneeRX, poseLambda, dt);
+      rig.ankleL.rotation.x = THREE.MathUtils.damp(rig.ankleL.rotation.x, tAnkleLX, poseLambda, dt);
+      rig.ankleR.rotation.x = THREE.MathUtils.damp(rig.ankleR.rotation.x, tAnkleRX, poseLambda, dt);
+      rig.armL.rotation.x = THREE.MathUtils.damp(rig.armL.rotation.x, tArmLX, poseLambda, dt);
+      rig.armR.rotation.x = THREE.MathUtils.damp(rig.armR.rotation.x, tArmRX, poseLambda, dt);
+      rig.armL.rotation.z = THREE.MathUtils.damp(rig.armL.rotation.z, tArmLZ, poseLambda, dt);
+      rig.armR.rotation.z = THREE.MathUtils.damp(rig.armR.rotation.z, tArmRZ, poseLambda, dt);
+      rig.elbowL.rotation.x = THREE.MathUtils.damp(rig.elbowL.rotation.x, tElbowLX, poseLambda, dt);
+      rig.elbowR.rotation.x = THREE.MathUtils.damp(rig.elbowR.rotation.x, tElbowRX, poseLambda, dt);
+      rig.wristL.rotation.x = THREE.MathUtils.damp(rig.wristL.rotation.x, tWristLX, poseLambda, dt);
+      rig.wristR.rotation.x = THREE.MathUtils.damp(rig.wristR.rotation.x, tWristRX, poseLambda, dt);
+
+      // Cervical neck stabilization + smooth ball gaze tracking (zero allocations)
       const ballDx = this.ballPos.x - p.x;
       const ballDz = this.ballPos.z - p.z;
       const desiredYaw = Math.atan2(ballDx, ballDz);
       let relYaw = desiredYaw - p.yaw;
       while (relYaw > Math.PI) relYaw -= Math.PI * 2;
       while (relYaw < -Math.PI) relYaw += Math.PI * 2;
-      rig.headGroup.rotation.y = Math.max(-0.52, Math.min(0.52, relYaw * 0.55));
-      rig.headGroup.rotation.x = Math.max(
-        -0.28,
-        Math.min(0.2, -(this.ballPos.y - 1.1) * 0.08 - rig.torso.rotation.x * 0.35),
+      const spinePitch = rig.torso.rotation.x + rig.chest.rotation.x;
+      const targetNeckX = THREE.MathUtils.clamp(-spinePitch * 0.45, -0.35, 0.35);
+      const targetHeadY = Math.max(-0.56, Math.min(0.56, relYaw * 0.58));
+      const targetHeadX = Math.max(
+        -0.3,
+        Math.min(0.22, -(this.ballPos.y - (p.y + 1.15)) * 0.08 - spinePitch * 0.25),
       );
+      rig.neck.rotation.x = THREE.MathUtils.damp(rig.neck.rotation.x, targetNeckX, 12, dt);
+      rig.headGroup.rotation.y = THREE.MathUtils.damp(rig.headGroup.rotation.y, targetHeadY, 12, dt);
+      rig.headGroup.rotation.x = THREE.MathUtils.damp(rig.headGroup.rotation.x, targetHeadX, 12, dt);
 
-      // Iridescent wing flutter (faster and wider during fairy flight)
+      // Secondary hair-trail physics (reacts to sprint velocity, jumps & turning momentum)
+      const hairTrailX = THREE.MathUtils.clamp(
+        speed * 0.068 + (p.isFlying ? 0.26 : 0) + Math.max(0, -p.vy) * 0.055 + Math.abs(Math.sin(p.animPhase)) * (isMoving ? 0.1 : 0.015),
+        -0.18,
+        0.82,
+      );
+      const hairTrailZ = THREE.MathUtils.clamp(
+        -p.turnRoll * 1.45 + Math.sin(p.animPhase) * (isMoving ? 0.08 : 0.015),
+        -0.42,
+        0.42,
+      );
+      rig.hairSwing.rotation.x = THREE.MathUtils.damp(rig.hairSwing.rotation.x, hairTrailX, 9.5, dt);
+      rig.hairSwing.rotation.z = THREE.MathUtils.damp(rig.hairSwing.rotation.z, hairTrailZ, 9.5, dt);
+
+      // Iridescent wing flutter + aerodynamic flight pitch
       const wingFreq = p.isFlying ? 24 : p.castTimer > 0 ? 18 : isMoving ? 12 : 5.5;
-      const wingAmp = p.isFlying ? 0.5 : 0.34;
+      const wingAmp = p.isFlying ? 0.52 : 0.34;
       const flap = Math.sin(elapsed * wingFreq + i) * wingAmp;
+      const wingPitch = p.isFlying ? 0.28 + Math.sin(elapsed * wingFreq * 0.5 + i) * 0.12 : isMoving ? 0.1 : 0;
       rig.wingL.rotation.y = 0.35 + flap;
       rig.wingR.rotation.y = -0.35 - flap;
+      rig.wingL.rotation.x = THREE.MathUtils.damp(rig.wingL.rotation.x, wingPitch, 10, dt);
+      rig.wingR.rotation.x = THREE.MathUtils.damp(rig.wingR.rotation.x, wingPitch, 10, dt);
 
       // Active player ring & magic aura
       const ringMat = rig.ringMesh.material as THREE.MeshBasicMaterial;
@@ -6263,13 +6695,6 @@ export class MagiaSoccerEngine {
         rig.ringMesh.rotation.z = -elapsed * 1.6;
       } else {
         ringMat.opacity = 0;
-      }
-
-      if (p.distractTimer > 0 && p.stunTimer <= 0 && p.slideTimer <= 0) {
-        rig.torso.rotation.z += Math.sin(elapsed * 14 + i) * 0.24;
-        if (Math.random() < 0.25) {
-          this.spawnParticles(p.x, p.y + 1.85, p.z, '#f0abfc', 1, 1.5, 0.55);
-        }
       }
 
       const auraMat = rig.auraMesh.material as THREE.MeshBasicMaterial;
@@ -6502,26 +6927,51 @@ export class MagiaSoccerEngine {
   }
 
   private startLoop(): void {
+    const afterSoftwareDraw = (cb: () => void) => {
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (this.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          this.frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.frameId = window.setTimeout(cb, 80);
+        }
+      };
+      this.frameId = window.setTimeout(poll, 5);
+    };
+
     const tick = () => {
       if (this.disposed) return;
       const rawDt = this.clock.getDelta();
       const dt = Math.min(0.05, rawDt);
       const elapsed = this.clock.elapsedTime;
 
-      // Adaptive performance guard: step down DPR/shadows if frame times stay sluggish on tablet
-      if (!this.isSoftwareGl && !this.perfScaledDown && !this.isPaused && rawDt > 0 && rawDt < 0.25) {
+      // Adaptive Complexity vs. Fluidity guard: monitors rolling frame time and steps down
+      // DPR / shadow maps / particle emission rate automatically without sacrificing articulation or physics
+      if (!this.isSoftwareGl && this.perfQualityLevel < 2 && !this.isPaused && rawDt > 0 && rawDt < 0.25) {
         this.perfFrameCount++;
         this.perfFrameTimeAcc += rawDt;
         if (this.perfFrameCount >= 40) {
           const avg = this.perfFrameTimeAcc / this.perfFrameCount;
           this.perfFrameCount = 0;
           this.perfFrameTimeAcc = 0;
-          if (avg > 0.028) {
-            this.perfScaledDown = true;
+          if (this.perfQualityLevel === 0 && avg > 0.024) {
+            this.perfQualityLevel = 1;
             this.renderer.setPixelRatio(1);
             if (this.renderer.shadowMap.enabled) {
               this.renderer.shadowMap.enabled = false;
+              this.renderer.shadowMap.needsUpdate = true;
             }
+          } else if (this.perfQualityLevel === 1 && avg > 0.032) {
+            this.perfQualityLevel = 2;
+            this.renderer.setPixelRatio(0.88);
           }
         }
       }
@@ -6542,7 +6992,11 @@ export class MagiaSoccerEngine {
       }
 
       this.renderer.render(this.scene, this.camera);
-      this.frameId = requestAnimationFrame(tick);
+      if (this.isSoftwareGl) {
+        afterSoftwareDraw(tick);
+      } else {
+        this.frameId = requestAnimationFrame(tick);
+      }
     };
 
     this.frameId = requestAnimationFrame(tick);
