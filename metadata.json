@@ -1,0 +1,6 @@
+{
+  "name": "Magia Goal",
+  "description": "Gioco di calcio arcade 3D isometrico sviluppato da Emma: scegli tra Fate Solari e Streghe d'Ombra negli stadi fluttuanti, usa poteri magici e personalizza nomi e squadre.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

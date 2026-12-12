@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Magia Goal</string>
+    <string name="title_activity_main">Magia Goal</string>
+    <string name="package_name">com.ricrug.MagiaGoal</string>
+    <string name="custom_url_scheme">com.ricrug.MagiaGoal</string>
+</resources>

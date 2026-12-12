@@ -1,0 +1,9 @@
+{
+  "appId": "com.ricrug.MagiaGoal",
+  "appName": "Magia Goal",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#080914"
+  }
+}
