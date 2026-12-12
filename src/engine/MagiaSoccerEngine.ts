@@ -65,8 +65,121 @@ interface PlayerEntity {
   flightFuel: number;
   isFlying: boolean;
   flutterSoundTimer: number;
+  jumpCooldown: number;
+  superShotTimer: number;
+  distractTimer: number;
+  distractImmuneTimer: number;
   rig: Character3DRig;
 }
+
+type FieldHazardType =
+  | 'ball_snatcher_monster'
+  | 'distraction_wisp'
+  | 'chaos_spell';
+
+interface FieldHazardVisuals {
+  impGroup: THREE.Group;
+  impBodyPivot: THREE.Group;
+  impWingL: THREE.Mesh;
+  impWingR: THREE.Mesh;
+  wispGroup: THREE.Group;
+  wispBodyPivot: THREE.Group;
+  wispHalo: THREE.Mesh;
+  wispOrbiter: THREE.Group;
+  spellGroup: THREE.Group;
+  spellOuterRing: THREE.Mesh;
+  spellInnerRing: THREE.Mesh;
+  spellBandA: THREE.Mesh;
+  spellBandB: THREE.Mesh;
+  spellCrystal: THREE.Mesh;
+}
+
+interface FieldHazardState {
+  active: boolean;
+  type: FieldHazardType;
+  color: string;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  life: number;
+  maxLife: number;
+  warmupTimer: number;
+  phase: number;
+  carryingBall: boolean;
+  carryTimer: number;
+  stealCooldown: number;
+}
+
+type FieldBonusType =
+  | 'instant_magic'
+  | 'super_speed'
+  | 'mega_shot'
+  | 'freeze_wave'
+  | 'magnet_ball';
+
+interface FieldBonusDef {
+  type: FieldBonusType;
+  label: string;
+  color: string;
+  accentColor: string;
+}
+
+interface FieldBonusSlot {
+  active: boolean;
+  type: FieldBonusType;
+  label: string;
+  color: string;
+  x: number;
+  z: number;
+  life: number;
+  maxLife: number;
+  phase: number;
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  coreMat: THREE.MeshStandardMaterial;
+  ringMesh: THREE.Mesh;
+  ringMat: THREE.MeshStandardMaterial;
+  floorRingMesh: THREE.Mesh;
+  floorRingMat: THREE.MeshBasicMaterial;
+  floorGlowMat: THREE.MeshBasicMaterial;
+  satellitePivot: THREE.Group;
+  satelliteMat: THREE.MeshBasicMaterial;
+}
+
+const FIELD_BONUS_DEFS: FieldBonusDef[] = [
+  {
+    type: 'instant_magic',
+    label: 'Sfera Magica',
+    color: '#ec4899',
+    accentColor: '#fbcfe8',
+  },
+  {
+    type: 'super_speed',
+    label: 'Turbine Stellare',
+    color: '#22d3ee',
+    accentColor: '#a5f3fc',
+  },
+  {
+    type: 'mega_shot',
+    label: 'Tiro Meteora',
+    color: '#f59e0b',
+    accentColor: '#fde68a',
+  },
+  {
+    type: 'freeze_wave',
+    label: 'Onda Glaciale',
+    color: '#38bdf8',
+    accentColor: '#e0f2fe',
+  },
+  {
+    type: 'magnet_ball',
+    label: 'Calamita Arcana',
+    color: '#10b981',
+    accentColor: '#a7f3d0',
+  },
+];
 
 interface ParticleSlot {
   active: boolean;
@@ -91,6 +204,7 @@ const BALL_RADIUS = 0.44;
 const PLAYER_RADIUS = 0.72;
 const PARTICLE_POOL_SIZE = 96;
 const TRAJECTORY_DOT_COUNT = 20;
+const MAX_FIELD_BONUSES = 2;
 
 const _vec3A = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
@@ -426,6 +540,28 @@ export class MagiaSoccerEngine {
   private trajectoryWasVisible = false;
   private shootChargeTime = 0;
   private shotVelScratch = { x: 0, y: 0, z: 0 };
+  private fieldBonuses: FieldBonusSlot[] = [];
+  private bonusSpawnTimer = 5.5;
+  private hazardVisuals!: FieldHazardVisuals;
+  private hazard: FieldHazardState = {
+    active: false,
+    type: 'ball_snatcher_monster',
+    color: '#c026d3',
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    yaw: 0,
+    life: 0,
+    maxLife: 9.5,
+    warmupTimer: 0,
+    phase: 0,
+    carryingBall: false,
+    carryTimer: 0,
+    stealCooldown: 0,
+  };
+  private hazardSpawnTimer = 11.5;
+  private autoSwitchCooldown = 0;
   private perfFrameCount = 0;
   private perfFrameTimeAcc = 0;
   private perfScaledDown = false;
@@ -536,6 +672,8 @@ export class MagiaSoccerEngine {
     this.buildBall();
     this.buildParticles();
     this.buildTrajectoryPreview();
+    this.buildFieldBonuses();
+    this.buildFieldHazards();
     this.buildTeams(maxAniso);
 
     if (!this.isSoftwareGl) {
@@ -1103,6 +1241,421 @@ export class MagiaSoccerEngine {
     this.scene.add(this.trajectoryTargetRing);
   }
 
+  private buildFieldBonuses(): void {
+    const coreGeo = this.trackGeo(new THREE.OctahedronGeometry(0.54, 0));
+    const haloGeo = this.trackGeo(new THREE.TorusGeometry(0.84, 0.055, 10, 26));
+    const floorRingGeo = this.trackGeo(new THREE.RingGeometry(0.62, 0.9, 24));
+    const floorGlowGeo = this.trackGeo(new THREE.CircleGeometry(0.64, 20));
+    const satGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.13, 0));
+
+    for (let i = 0; i < MAX_FIELD_BONUSES; i++) {
+      const group = new THREE.Group();
+      group.visible = false;
+
+      const coreMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#ec4899',
+          emissive: '#ec4899',
+          emissiveIntensity: 0.72,
+          roughness: 0.18,
+          metalness: 0.32,
+        }),
+      );
+      const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+      coreMesh.position.y = 1.05;
+      group.add(coreMesh);
+
+      const ringMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#fef08a',
+          emissive: '#ec4899',
+          emissiveIntensity: 0.45,
+          roughness: 0.28,
+          metalness: 0.85,
+        }),
+      );
+      const ringMesh = new THREE.Mesh(haloGeo, ringMat);
+      ringMesh.position.y = 1.05;
+      group.add(ringMesh);
+
+      const satellitePivot = new THREE.Group();
+      satellitePivot.position.y = 1.05;
+      const satelliteMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#ffffff',
+        }),
+      );
+      const satA = new THREE.Mesh(satGeo, satelliteMat);
+      satA.position.set(0.92, 0.16, 0);
+      satellitePivot.add(satA);
+      const satB = new THREE.Mesh(satGeo, satelliteMat);
+      satB.position.set(-0.92, -0.16, 0);
+      satellitePivot.add(satB);
+      group.add(satellitePivot);
+
+      const floorRingMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#ec4899',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      const floorRingMesh = new THREE.Mesh(floorRingGeo, floorRingMat);
+      floorRingMesh.rotation.x = -Math.PI / 2;
+      floorRingMesh.position.y = 0.05;
+      group.add(floorRingMesh);
+
+      const floorGlowMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#ec4899',
+          transparent: true,
+          opacity: 0.24,
+          depthWrite: false,
+        }),
+      );
+      const floorGlow = new THREE.Mesh(floorGlowGeo, floorGlowMat);
+      floorGlow.rotation.x = -Math.PI / 2;
+      floorGlow.position.y = 0.035;
+      group.add(floorGlow);
+
+      this.scene.add(group);
+      this.fieldBonuses.push({
+        active: false,
+        type: 'instant_magic',
+        label: 'Sfera Magica',
+        color: '#ec4899',
+        x: 0,
+        z: 0,
+        life: 0,
+        maxLife: 16,
+        phase: i * 2.1,
+        group,
+        coreMesh,
+        coreMat,
+        ringMesh,
+        ringMat,
+        floorRingMesh,
+        floorRingMat,
+        floorGlowMat,
+        satellitePivot,
+        satelliteMat,
+      });
+    }
+  }
+
+  private buildFieldHazards(): void {
+    const shadowTex = this.trackTex(createShadowTexture());
+    const shadowGeo = this.trackGeo(new THREE.PlaneGeometry(1.75, 1.75));
+    const shadowMat = this.trackMat(
+      new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.68,
+      }),
+    );
+
+    // 1. Folletto Rubapalla (composite 10-part mischievous monster)
+    const impGroup = new THREE.Group();
+    impGroup.visible = false;
+    const impShadow = new THREE.Mesh(shadowGeo, shadowMat);
+    impShadow.rotation.x = -Math.PI / 2;
+    impShadow.position.y = 0.03;
+    impGroup.add(impShadow);
+
+    const impBodyPivot = new THREE.Group();
+    impGroup.add(impBodyPivot);
+
+    const impSkinMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#581c87',
+        emissive: '#9333ea',
+        emissiveIntensity: 0.28,
+        roughness: 0.72,
+        metalness: 0.1,
+      }),
+    );
+    const impAccentMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#d97706',
+        emissiveIntensity: 0.4,
+        roughness: 0.3,
+        metalness: 0.55,
+      }),
+    );
+    const impWingMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#c026d3',
+        emissive: '#a21caf',
+        emissiveIntensity: 0.35,
+        roughness: 0.42,
+        metalness: 0.2,
+      }),
+    );
+    const impEyeMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#fef08a' }));
+
+    const impTorso = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.56, 16, 14)),
+      impSkinMat,
+    );
+    impTorso.scale.set(1.02, 0.92, 0.95);
+    impTorso.position.y = 0.68;
+    impBodyPivot.add(impTorso);
+
+    const impHead = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.42, 16, 14)),
+      impSkinMat,
+    );
+    impHead.position.set(0, 1.24, 0.08);
+    impBodyPivot.add(impHead);
+
+    const hornGeo = this.trackGeo(new THREE.ConeGeometry(0.11, 0.42, 8));
+    const hornL = new THREE.Mesh(hornGeo, impAccentMat);
+    hornL.position.set(-0.26, 1.62, 0.05);
+    hornL.rotation.z = 0.42;
+    impBodyPivot.add(hornL);
+    const hornR = new THREE.Mesh(hornGeo, impAccentMat);
+    hornR.position.set(0.26, 1.62, 0.05);
+    hornR.rotation.z = -0.42;
+    impBodyPivot.add(hornR);
+
+    const eyeGeo = this.trackGeo(new THREE.SphereGeometry(0.09, 10, 8));
+    const eyeL = new THREE.Mesh(eyeGeo, impEyeMat);
+    eyeL.position.set(-0.16, 1.28, 0.44);
+    impBodyPivot.add(eyeL);
+    const eyeR = new THREE.Mesh(eyeGeo, impEyeMat);
+    eyeR.position.set(0.16, 1.28, 0.44);
+    impBodyPivot.add(eyeR);
+
+    const grin = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.14, 0.035, 8, 14, Math.PI)),
+      impEyeMat,
+    );
+    grin.position.set(0, 1.13, 0.43);
+    grin.rotation.z = Math.PI;
+    impBodyPivot.add(grin);
+
+    const clawGeo = this.trackGeo(new THREE.CapsuleGeometry(0.09, 0.34, 6, 8));
+    const clawL = new THREE.Mesh(clawGeo, impAccentMat);
+    clawL.position.set(-0.46, 0.82, 0.38);
+    clawL.rotation.x = Math.PI / 2.4;
+    impBodyPivot.add(clawL);
+    const clawR = new THREE.Mesh(clawGeo, impAccentMat);
+    clawR.position.set(0.46, 0.82, 0.38);
+    clawR.rotation.x = Math.PI / 2.4;
+    impBodyPivot.add(clawR);
+
+    const impWingGeo = this.trackGeo(new THREE.BoxGeometry(0.68, 0.34, 0.06));
+    const impWingL = new THREE.Mesh(impWingGeo, impWingMat);
+    impWingL.position.set(-0.56, 0.96, -0.24);
+    impBodyPivot.add(impWingL);
+    const impWingR = new THREE.Mesh(impWingGeo, impWingMat);
+    impWingR.position.set(0.56, 0.96, -0.24);
+    impBodyPivot.add(impWingR);
+
+    this.scene.add(impGroup);
+
+    // 2. Spettro Ipnotico (composite 8-part hypnotic distraction phantom)
+    const wispGroup = new THREE.Group();
+    wispGroup.visible = false;
+
+    const wispFloorRing = new THREE.Mesh(
+      this.trackGeo(new THREE.RingGeometry(0.85, 1.2, 26)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#e879f9',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+        }),
+      ),
+    );
+    wispFloorRing.rotation.x = -Math.PI / 2;
+    wispFloorRing.position.y = 0.045;
+    wispGroup.add(wispFloorRing);
+
+    const wispBodyPivot = new THREE.Group();
+    wispGroup.add(wispBodyPivot);
+
+    const wispCloakMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#a855f7',
+        emissive: '#c084fc',
+        emissiveIntensity: 0.65,
+        roughness: 0.25,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.86,
+      }),
+    );
+    const wispCloak = new THREE.Mesh(
+      this.trackGeo(new THREE.ConeGeometry(0.58, 1.35, 14)),
+      wispCloakMat,
+    );
+    wispCloak.position.y = 1.05;
+    wispBodyPivot.add(wispCloak);
+
+    const wispHead = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(0.42, 16, 12)),
+      wispCloakMat,
+    );
+    wispHead.position.y = 1.62;
+    wispBodyPivot.add(wispHead);
+
+    const wispEyeMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#67e8f9' }));
+    const wEyeL = new THREE.Mesh(eyeGeo, wispEyeMat);
+    wEyeL.position.set(-0.15, 1.66, 0.36);
+    wispBodyPivot.add(wEyeL);
+    const wEyeR = new THREE.Mesh(eyeGeo, wispEyeMat);
+    wEyeR.position.set(0.15, 1.66, 0.36);
+    wispBodyPivot.add(wEyeR);
+
+    const wispHalo = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(0.62, 0.055, 8, 24)),
+      this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#fde047',
+          emissive: '#f59e0b',
+          emissiveIntensity: 0.55,
+          roughness: 0.22,
+          metalness: 0.8,
+        }),
+      ),
+    );
+    wispHalo.rotation.x = Math.PI / 2;
+    wispHalo.position.y = 2.15;
+    wispBodyPivot.add(wispHalo);
+
+    const wispOrbiter = new THREE.Group();
+    wispOrbiter.position.y = 1.35;
+    const sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.14, 0));
+    const sparkMat = this.trackMat(new THREE.MeshBasicMaterial({ color: '#f0abfc' }));
+    for (let k = 0; k < 3; k++) {
+      const ang = (k / 3) * Math.PI * 2;
+      const spark = new THREE.Mesh(sparkGeo, sparkMat);
+      spark.position.set(Math.cos(ang) * 1.15, Math.sin(k * 1.6) * 0.2, Math.sin(ang) * 1.15);
+      wispOrbiter.add(spark);
+    }
+    wispBodyPivot.add(wispOrbiter);
+    this.scene.add(wispGroup);
+
+    // 3. Vortice Caotico (composite 6-part arcane spell cyclone on pitch)
+    const spellGroup = new THREE.Group();
+    spellGroup.visible = false;
+
+    const spellFloorDisc = new THREE.Mesh(
+      this.trackGeo(new THREE.CircleGeometry(2.15, 28)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#f43f5e',
+          transparent: true,
+          opacity: 0.2,
+          depthWrite: false,
+        }),
+      ),
+    );
+    spellFloorDisc.rotation.x = -Math.PI / 2;
+    spellFloorDisc.position.y = 0.035;
+    spellGroup.add(spellFloorDisc);
+
+    const spellOuterRing = new THREE.Mesh(
+      this.trackGeo(new THREE.RingGeometry(1.85, 2.2, 32)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#fb7185',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.88,
+          depthWrite: false,
+        }),
+      ),
+    );
+    spellOuterRing.rotation.x = -Math.PI / 2;
+    spellOuterRing.position.y = 0.05;
+    spellGroup.add(spellOuterRing);
+
+    const spellInnerRing = new THREE.Mesh(
+      this.trackGeo(new THREE.RingGeometry(0.95, 1.22, 18)),
+      this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+        }),
+      ),
+    );
+    spellInnerRing.rotation.x = -Math.PI / 2;
+    spellInnerRing.position.y = 0.055;
+    spellGroup.add(spellInnerRing);
+
+    const spellBandMat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#f43f5e',
+        emissive: '#e11d48',
+        emissiveIntensity: 0.75,
+        roughness: 0.25,
+        metalness: 0.45,
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    const spellBandA = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(1.15, 0.075, 10, 28)),
+      spellBandMat,
+    );
+    spellBandA.rotation.x = Math.PI / 2;
+    spellBandA.position.y = 0.75;
+    spellGroup.add(spellBandA);
+
+    const spellBandB = new THREE.Mesh(
+      this.trackGeo(new THREE.TorusGeometry(1.55, 0.065, 10, 28)),
+      spellBandMat,
+    );
+    spellBandB.rotation.x = Math.PI / 2;
+    spellBandB.position.y = 1.55;
+    spellGroup.add(spellBandB);
+
+    const spellCrystal = new THREE.Mesh(
+      this.trackGeo(new THREE.OctahedronGeometry(0.38, 0)),
+      this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#fde047',
+          emissive: '#f59e0b',
+          emissiveIntensity: 0.85,
+          roughness: 0.16,
+          metalness: 0.7,
+        }),
+      ),
+    );
+    spellCrystal.position.y = 1.15;
+    spellGroup.add(spellCrystal);
+
+    this.scene.add(spellGroup);
+
+    this.hazardVisuals = {
+      impGroup,
+      impBodyPivot,
+      impWingL,
+      impWingR,
+      wispGroup,
+      wispBodyPivot,
+      wispHalo,
+      wispOrbiter,
+      spellGroup,
+      spellOuterRing,
+      spellInnerRing,
+      spellBandA,
+      spellBandB,
+      spellCrystal,
+    };
+  }
+
   private spawnParticles(
     x: number,
     y: number,
@@ -1237,6 +1790,10 @@ export class MagiaSoccerEngine {
         flightFuel: 100,
         isFlying: false,
         flutterSoundTimer: 0,
+        jumpCooldown: 0,
+        superShotTimer: 0,
+        distractTimer: 0,
+        distractImmuneTimer: 0,
         rig,
       });
     });
@@ -1297,6 +1854,10 @@ export class MagiaSoccerEngine {
         flightFuel: 100,
         isFlying: false,
         flutterSoundTimer: 0,
+        jumpCooldown: 0,
+        superShotTimer: 0,
+        distractTimer: 0,
+        distractImmuneTimer: 0,
         rig,
       });
     });
@@ -1348,23 +1909,30 @@ export class MagiaSoccerEngine {
 
   public setFlyHeld(held: boolean): void {
     const active = this.players[this.activePlayerIndex];
-    if (held && !this.input.flyHeld && active && active.def.faction === 'fairies') {
+    if (held && !this.input.flyHeld && active) {
       if (
         !this.isPaused &&
         !this.matchEnded &&
         !this.goalPauseTimer &&
         active.y <= 0.08 &&
         active.stunTimer <= 0 &&
-        active.slideTimer <= 0 &&
-        active.flightFuel >= 10
+        active.slideTimer <= 0
       ) {
-        active.vy = 8.9;
-        active.y = 0.09;
-        active.flightFuel = Math.max(0, active.flightFuel - 8);
-        active.isFlying = true;
-        active.flutterSoundTimer = 0.28;
-        soundEngine.playJump();
-        this.spawnParticles(active.x, 0.45, active.z, active.def.wingColor, 12, 4.4, 0.9);
+        if (active.def.faction === 'fairies' && active.flightFuel >= 10) {
+          active.vy = 8.9;
+          active.y = 0.09;
+          active.flightFuel = Math.max(0, active.flightFuel - 8);
+          active.isFlying = true;
+          active.flutterSoundTimer = 0.28;
+          soundEngine.playJump();
+          this.spawnParticles(active.x, 0.45, active.z, active.def.wingColor, 12, 4.4, 0.9);
+        } else if (active.def.faction !== 'fairies' && active.jumpCooldown <= 0) {
+          active.vy = 8.45;
+          active.y = 0.09;
+          active.jumpCooldown = 1.05;
+          soundEngine.playJump();
+          this.spawnParticles(active.x, 0.4, active.z, active.def.accentColor, 10, 4.0, 0.85);
+        }
       }
     }
     this.input.flyHeld = held;
@@ -1409,9 +1977,16 @@ export class MagiaSoccerEngine {
       p.boostTimer = 0;
       p.flightFuel = 100;
       p.isFlying = false;
+      p.jumpCooldown = 0;
+      p.superShotTimer = 0;
+      p.distractTimer = 0;
+      p.distractImmuneTimer = 0;
       p.yaw = p.team === 'player' ? Math.PI / 2 : -Math.PI / 2;
     }
     this.activePlayerIndex = 0;
+    this.autoSwitchCooldown = 0.8;
+    this.dismissHazard(false);
+    this.hazardSpawnTimer = 10.5;
   }
 
   private updateCameraTransform(dt: number): void {
@@ -1467,6 +2042,9 @@ export class MagiaSoccerEngine {
     if (this.ballPickupLock > 0) this.ballPickupLock = Math.max(0, this.ballPickupLock - dt);
     if (this.ballMagicShotTimer > 0) {
       this.ballMagicShotTimer = Math.max(0, this.ballMagicShotTimer - dt);
+    }
+    if (this.autoSwitchCooldown > 0) {
+      this.autoSwitchCooldown = Math.max(0, this.autoSwitchCooldown - dt);
     }
 
     const activePlayer = this.players[this.activePlayerIndex];
@@ -1538,6 +2116,10 @@ export class MagiaSoccerEngine {
       p.slideCooldown = Math.max(0, p.slideCooldown - dt);
       p.boostTimer = Math.max(0, p.boostTimer - dt);
       p.slowTimer = Math.max(0, p.slowTimer - dt);
+      p.jumpCooldown = Math.max(0, p.jumpCooldown - dt);
+      p.superShotTimer = Math.max(0, p.superShotTimer - dt);
+      p.distractTimer = Math.max(0, p.distractTimer - dt);
+      p.distractImmuneTimer = Math.max(0, p.distractImmuneTimer - dt);
 
       if (p.stunTimer > 0) {
         p.vx *= 0.86;
@@ -1561,59 +2143,108 @@ export class MagiaSoccerEngine {
       p.x = THREE.MathUtils.clamp(p.x, -PITCH_HALF_W + 0.7, PITCH_HALF_W - 0.7);
       p.z = THREE.MathUtils.clamp(p.z, -PITCH_HALF_D + 0.7, PITCH_HALF_D - 0.7);
 
-      // Fairy Jump & Wing Flight vertical physics
+      // Jump & Fairy Wing Flight vertical physics (enabled for both teams & factions)
       const isHumanControlled = p.team === 'player' && i === this.activePlayerIndex;
+      const distToBall = Math.hypot(this.ballPos.x - p.x, this.ballPos.z - p.z);
+      const aiJumpDiffFactor =
+        p.team === 'player'
+          ? 0.9
+          : this.config.difficulty === 'leggenda'
+          ? 1.25
+          : this.config.difficulty === 'incantatore'
+          ? 0.95
+          : 0.65;
+
+      const aiSeesHighBall =
+        !this.ballOwner &&
+        this.ballPos.y > (p.role === 'gk' ? 1.22 : 1.05) &&
+        distToBall < (p.role === 'gk' ? 3.8 : 4.6);
+
+      const aiDodgesSlide =
+        this.ballOwner === p &&
+        p.role !== 'gk' &&
+        this.players.some(
+          (other) =>
+            other.team !== p.team &&
+            other.slideTimer > 0 &&
+            Math.hypot(other.x - p.x, other.z - p.z) < 3.4,
+        );
+
+      const aiChallengesAirCarrier =
+        p.role !== 'gk' &&
+        this.ballOwner !== null &&
+        this.ballOwner.team !== p.team &&
+        this.ballOwner.y > 0.55 &&
+        Math.hypot(this.ballOwner.x - p.x, this.ballOwner.z - p.z) < 3.8;
+
+      const aiAthleticHop =
+        p.team === 'ai' &&
+        p.role !== 'gk' &&
+        this.ballOwner === p &&
+        Math.random() < dt * 0.45 * aiJumpDiffFactor &&
+        this.players.some(
+          (other) =>
+            other.team !== p.team &&
+            Math.hypot(other.x - p.x, other.z - p.z) < 2.8,
+        );
+
       const aiWantsAerial =
         !isHumanControlled &&
-        p.def.faction === 'fairies' &&
-        p.role !== 'gk' &&
-        p.flightFuel > 32 &&
-        ((!this.ballOwner &&
-          this.ballPos.y > 1.35 &&
-          Math.hypot(this.ballPos.x - p.x, this.ballPos.z - p.z) < 4.4) ||
-          (this.ballOwner === p &&
-            this.players.some(
-              (other) =>
-                other.team !== p.team &&
-                other.slideTimer > 0 &&
-                Math.hypot(other.x - p.x, other.z - p.z) < 3.0,
-            )));
-
-      const wantsFly =
-        p.def.faction === 'fairies' &&
         p.stunTimer <= 0 &&
         p.slideTimer <= 0 &&
-        (isHumanControlled ? this.input.flyHeld : aiWantsAerial);
+        (aiSeesHighBall || aiDodgesSlide || aiChallengesAirCarrier || aiAthleticHop);
 
-      if (wantsFly && p.flightFuel > 0) {
-        if (p.y <= 0.05 && p.vy <= 0 && p.flightFuel >= 10) {
-          p.vy = 8.9;
-          p.y = 0.07;
-          p.flightFuel = Math.max(0, p.flightFuel - 8);
-          p.isFlying = true;
-          p.flutterSoundTimer = 0.26;
-          if (isHumanControlled) soundEngine.playJump();
-          this.spawnParticles(p.x, 0.45, p.z, p.def.wingColor, 10, 4.2, 0.85);
-        } else if (p.y > 0.05) {
-          p.isFlying = true;
-          p.flightFuel = Math.max(0, p.flightFuel - dt * 28);
-          const targetHoverY = 2.55;
-          const targetVy =
-            p.y < targetHoverY
-              ? THREE.MathUtils.clamp((targetHoverY - p.y) * 3.8, 0.7, 6.2)
-              : -0.35;
-          p.vy = THREE.MathUtils.damp(p.vy, targetVy, 6.5, dt);
-          p.flutterSoundTimer -= dt;
-          if (p.flutterSoundTimer <= 0) {
-            p.flutterSoundTimer = 0.28;
-            if (isHumanControlled) soundEngine.playWingFlutter();
+      if (p.def.faction === 'fairies') {
+        const wantsFly =
+          p.stunTimer <= 0 &&
+          p.slideTimer <= 0 &&
+          (isHumanControlled ? this.input.flyHeld : aiWantsAerial && p.flightFuel > 24);
+
+        if (wantsFly && p.flightFuel > 0) {
+          if (p.y <= 0.05 && p.vy <= 0 && p.flightFuel >= 10) {
+            p.vy = 8.9;
+            p.y = 0.07;
+            p.flightFuel = Math.max(0, p.flightFuel - 8);
+            p.isFlying = true;
+            p.flutterSoundTimer = 0.26;
+            if (isHumanControlled || distToBall < 8) soundEngine.playJump();
+            this.spawnParticles(p.x, 0.45, p.z, p.def.wingColor, 10, 4.2, 0.85);
+          } else if (p.y > 0.05 && p.role !== 'gk') {
+            p.isFlying = true;
+            p.flightFuel = Math.max(0, p.flightFuel - dt * 28);
+            const targetHoverY = 2.55;
+            const targetVy =
+              p.y < targetHoverY
+                ? THREE.MathUtils.clamp((targetHoverY - p.y) * 3.8, 0.7, 6.2)
+                : -0.35;
+            p.vy = THREE.MathUtils.damp(p.vy, targetVy, 6.5, dt);
+            p.flutterSoundTimer -= dt;
+            if (p.flutterSoundTimer <= 0) {
+              p.flutterSoundTimer = 0.28;
+              if (isHumanControlled) soundEngine.playWingFlutter();
+            }
+            if (Math.random() < 0.45) {
+              this.spawnParticles(p.x, p.y + 0.75, p.z, p.def.wingColor, 1, 1.8, 0.65);
+            }
           }
-          if (Math.random() < 0.45) {
-            this.spawnParticles(p.x, p.y + 0.75, p.z, p.def.wingColor, 1, 1.8, 0.65);
-          }
+        } else {
+          p.isFlying = false;
         }
       } else {
+        // Witches & non-fairy players: agile arcane jump (available to both opponents and player)
         p.isFlying = false;
+        if (
+          aiWantsAerial &&
+          p.y <= 0.05 &&
+          p.vy <= 0 &&
+          p.jumpCooldown <= 0
+        ) {
+          p.vy = p.role === 'gk' ? 8.8 : 8.45;
+          p.y = 0.08;
+          p.jumpCooldown = p.role === 'gk' ? 1.15 : 1.25 / aiJumpDiffFactor;
+          if (distToBall < 10) soundEngine.playJump();
+          this.spawnParticles(p.x, 0.4, p.z, p.def.accentColor, 9, 3.8, 0.82);
+        }
       }
 
       if (p.y > 0 || p.vy !== 0) {
@@ -1657,7 +2288,10 @@ export class MagiaSoccerEngine {
     }
 
     this.resolvePlayerCollisions();
+    this.updateFieldHazard(dt);
     this.updateBall(dt);
+    this.updateFieldBonuses(dt);
+    this.checkAutoSwitchPlayer();
     this.updateParticles(dt);
   }
 
@@ -1702,6 +2336,32 @@ export class MagiaSoccerEngine {
 
   private checkSlideSteal(tackler: PlayerEntity, tacklerIndex: number): void {
     if (this.ballPickupLock > 0 || tackler.stunTimer > 0) return;
+
+    // Allow slide-tackling the ball-snatcher monster to banish it and win the ball!
+    if (
+      this.hazard.active &&
+      this.hazard.type === 'ball_snatcher_monster'
+    ) {
+      const distImp = Math.hypot(tackler.x - this.hazard.x, tackler.z - this.hazard.z);
+      if (distImp < 2.15) {
+        const hadBall = this.hazard.carryingBall;
+        this.dismissHazard(true);
+        if (hadBall) {
+          this.ballOwner = tackler;
+          this.ballPickupLock = 0.35;
+          if (tackler.team === 'player' && tackler.role !== 'gk') {
+            this.activePlayerIndex = tacklerIndex;
+            this.stats.steals++;
+            this.playerMagicCharge = Math.min(100, this.playerMagicCharge + 15);
+            this.bannerText = 'FOLLETTO SCONFITTO! PALLA RECUPERATA!';
+            this.bannerTone = 'magic';
+            this.bannerTimer = 1.4;
+          }
+        }
+        soundEngine.playSteal();
+        return;
+      }
+    }
 
     const owner = this.ballOwner;
     if (owner && owner.team !== tackler.team && owner.y < 0.85) {
@@ -1753,6 +2413,7 @@ export class MagiaSoccerEngine {
       (p.boostTimer > 0 ? 1.28 : 1.0) *
       (p.y > 0.25 ? (p.isFlying ? 1.24 : 1.08) : 1.0) *
       (p.slowTimer > 0 ? 0.58 : 1.0) *
+      (p.distractTimer > 0 ? 0.72 : 1.0) *
       (isAiming ? 0.55 : 1.0);
 
     const mx = this.input.moveX;
@@ -1761,10 +2422,23 @@ export class MagiaSoccerEngine {
     let targetVx = 0;
     let targetVz = 0;
     if (mag > 0.08) {
-      const nx = mx / Math.max(1, mag);
-      const nz = mz / Math.max(1, mag);
+      let nx = mx / Math.max(1, mag);
+      let nz = mz / Math.max(1, mag);
+      if (p.distractTimer > 0) {
+        // Playful hypnotic sway while distracted
+        const swayAngle = Math.sin(p.distractTimer * 7.5) * 0.65;
+        const c = Math.cos(swayAngle);
+        const s = Math.sin(swayAngle);
+        const rx = nx * c - nz * s;
+        const rz = nx * s + nz * c;
+        nx = rx;
+        nz = rz;
+      }
       targetVx = nx * baseSpeed * mult;
       targetVz = nz * baseSpeed * mult;
+    } else if (p.distractTimer > 0) {
+      targetVx = Math.cos(p.distractTimer * 6.5) * 2.4;
+      targetVz = Math.sin(p.distractTimer * 6.5) * 2.4;
     }
 
     p.vx = THREE.MathUtils.damp(p.vx, targetVx, 11, dt);
@@ -1785,7 +2459,15 @@ export class MagiaSoccerEngine {
       (p.dashTimer > 0 ? 1.48 : 1.0) *
       (p.boostTimer > 0 ? 1.25 : 1.0) *
       (p.y > 0.25 ? (p.isFlying ? 1.2 : 1.06) : 1.0) *
-      (p.slowTimer > 0 ? 0.58 : 1.0);
+      (p.slowTimer > 0 ? 0.58 : 1.0) *
+      (p.distractTimer > 0 ? 0.65 : 1.0);
+
+    if (p.distractTimer > 0 && p.role !== 'gk') {
+      const angle = p.distractTimer * 5.2 + p.homeZ;
+      p.vx = THREE.MathUtils.damp(p.vx, Math.cos(angle) * baseSpeed * 0.55, 7, dt);
+      p.vz = THREE.MathUtils.damp(p.vz, Math.sin(angle) * baseSpeed * 0.55, 7, dt);
+      return;
+    }
 
     let targetX = p.homeX;
     let targetZ = p.homeZ;
@@ -1854,13 +2536,29 @@ export class MagiaSoccerEngine {
             }
           }
         } else {
-          // Hold tactical zone shifting gently toward ball
-          targetX = THREE.MathUtils.clamp(
-            p.homeX * 0.55 + this.ballPos.x * 0.45,
-            -PITCH_HALF_W + 4,
-            PITCH_HALF_W - 4,
-          );
-          targetZ = p.homeZ * 0.65 + this.ballPos.z * 0.35;
+          // Opportunistically collect a nearby field bonus if close
+          let nearestBonus: FieldBonusSlot | null = null;
+          let nearestBonusDist = 7.5;
+          for (const b of this.fieldBonuses) {
+            if (!b.active) continue;
+            const bd = Math.hypot(b.x - p.x, b.z - p.z);
+            if (bd < nearestBonusDist) {
+              nearestBonusDist = bd;
+              nearestBonus = b;
+            }
+          }
+          if (nearestBonus) {
+            targetX = nearestBonus.x;
+            targetZ = nearestBonus.z;
+          } else {
+            // Hold tactical zone shifting gently toward ball
+            targetX = THREE.MathUtils.clamp(
+              p.homeX * 0.55 + this.ballPos.x * 0.45,
+              -PITCH_HALF_W + 4,
+              PITCH_HALF_W - 4,
+            );
+            targetZ = p.homeZ * 0.65 + this.ballPos.z * 0.35;
+          }
         }
       }
     }
@@ -1906,6 +2604,201 @@ export class MagiaSoccerEngine {
       }
     }
     this.activePlayerIndex = bestIdx;
+    this.autoSwitchCooldown = 0.85;
+  }
+
+  private checkAutoSwitchPlayer(): void {
+    if (this.autoSwitchCooldown > 0 || this.goalPauseTimer > 0) return;
+    const active = this.players[this.activePlayerIndex];
+    if (!active || this.ballOwner === active) return;
+    if (active.slideTimer > 0 || active.kickTimer > 0) return;
+
+    const activeDist = Math.hypot(active.x - this.ballPos.x, active.z - this.ballPos.z);
+    if (activeDist <= 12.0) return;
+
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < this.players.length; i++) {
+      const p = this.players[i];
+      if (p.team !== 'player' || p.role === 'gk' || p.stunTimer > 0) continue;
+      const d = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx === -1 || bestIdx === this.activePlayerIndex) return;
+
+    const margin = activeDist > 17.0 ? 1.2 : 2.8;
+    if (bestDist + margin < activeDist) {
+      this.activePlayerIndex = bestIdx;
+      this.input.shootHeld = false;
+      this.shootChargeTime = 0;
+      this.autoSwitchCooldown = 0.75;
+    }
+  }
+
+  private updateFieldBonuses(dt: number): void {
+    let activeCount = 0;
+    for (const b of this.fieldBonuses) {
+      if (b.active) activeCount++;
+    }
+
+    this.bonusSpawnTimer -= dt;
+    if (this.bonusSpawnTimer <= 0) {
+      if (activeCount < MAX_FIELD_BONUSES) {
+        this.spawnRandomFieldBonus();
+      }
+      this.bonusSpawnTimer = 8.0 + Math.random() * 4.5;
+    }
+
+    for (const b of this.fieldBonuses) {
+      if (!b.active) continue;
+      b.life -= dt;
+      if (b.life <= 0) {
+        b.active = false;
+        b.group.visible = false;
+        this.spawnParticles(b.x, 0.9, b.z, b.color, 8, 2.8, 0.75);
+        continue;
+      }
+
+      for (let i = 0; i < this.players.length; i++) {
+        const p = this.players[i];
+        if (p.stunTimer > 0 || p.y > 2.25) continue;
+        const dist = Math.hypot(p.x - b.x, p.z - b.z);
+        if (dist < 1.58) {
+          b.active = false;
+          b.group.visible = false;
+          this.applyFieldBonus(p, i, b);
+          break;
+        }
+      }
+    }
+  }
+
+  private spawnRandomFieldBonus(): void {
+    const slot = this.fieldBonuses.find((b) => !b.active);
+    if (!slot) return;
+
+    let spawnX = 0;
+    let spawnZ = 0;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const cx = (Math.random() * 2 - 1) * (PITCH_HALF_W - 7.5);
+      const cz = (Math.random() * 2 - 1) * (PITCH_HALF_D - 3.0);
+      const tooCloseToPlayer = this.players.some(
+        (p) => Math.hypot(p.x - cx, p.z - cz) < 4.5,
+      );
+      const tooCloseToBonus = this.fieldBonuses.some(
+        (b) => b.active && Math.hypot(b.x - cx, b.z - cz) < 6.5,
+      );
+      spawnX = cx;
+      spawnZ = cz;
+      if (!tooCloseToPlayer && !tooCloseToBonus) break;
+    }
+
+    const def = FIELD_BONUS_DEFS[Math.floor(Math.random() * FIELD_BONUS_DEFS.length)];
+    slot.active = true;
+    slot.type = def.type;
+    slot.label = def.label;
+    slot.color = def.color;
+    slot.x = spawnX;
+    slot.z = spawnZ;
+    slot.maxLife = 16;
+    slot.life = 16;
+    slot.phase = Math.random() * Math.PI * 2;
+
+    slot.coreMat.color.set(def.color);
+    slot.coreMat.emissive.set(def.color);
+    slot.ringMat.color.set(def.accentColor);
+    slot.ringMat.emissive.set(def.color);
+    slot.floorRingMat.color.set(def.color);
+    slot.floorGlowMat.color.set(def.color);
+    slot.satelliteMat.color.set(def.accentColor);
+
+    slot.group.position.set(spawnX, 0, spawnZ);
+    slot.group.visible = true;
+    this.spawnParticles(spawnX, 0.9, spawnZ, def.color, 14, 4.2, 0.9);
+  }
+
+  private applyFieldBonus(
+    collector: PlayerEntity,
+    collectorIndex: number,
+    bonus: FieldBonusSlot,
+  ): void {
+    soundEngine.playPowerUp();
+
+    const ringMat = this.magicRingEffectMesh.material as THREE.MeshBasicMaterial;
+    ringMat.color.set(bonus.color);
+    this.magicRingEffectMesh.position.set(bonus.x, 0.06, bonus.z);
+    this.magicRingLife = 0.7;
+    this.spawnParticles(bonus.x, 1.0, bonus.z, bonus.color, 24, 6.4, 1.15);
+
+    this.bannerText = `BONUS ${bonus.label.toUpperCase()}! (${collector.def.name})`;
+    this.bannerTone = 'magic';
+    this.bannerTimer = 1.75;
+
+    const rivals = this.players.filter((p) => p.team !== collector.team);
+
+    switch (bonus.type) {
+      case 'instant_magic': {
+        if (collector.team === 'player') {
+          this.playerMagicCharge = Math.min(100, this.playerMagicCharge + 35);
+        } else {
+          this.aiMagicCharge = Math.min(100, this.aiMagicCharge + 35);
+        }
+        this.castMagicPower(collector, true);
+        break;
+      }
+
+      case 'super_speed': {
+        collector.boostTimer = Math.max(collector.boostTimer, 6.0);
+        collector.dashTimer = 0.45;
+        collector.flightFuel = 100;
+        collector.jumpCooldown = 0;
+        break;
+      }
+
+      case 'mega_shot': {
+        collector.superShotTimer = 10.0;
+        collector.boostTimer = Math.max(collector.boostTimer, 2.8);
+        break;
+      }
+
+      case 'freeze_wave': {
+        for (const r of rivals) {
+          const d = Math.hypot(r.x - collector.x, r.z - collector.z);
+          if (d < 10.5) {
+            r.stunTimer = Math.max(r.stunTimer, 1.65);
+            if (this.ballOwner === r) {
+              this.ballOwner = null;
+              this.ballPickupLock = 0.22;
+            }
+          }
+          r.slowTimer = Math.max(r.slowTimer, 3.8);
+          this.spawnParticles(r.x, 0.85, r.z, '#7dd3fc', 8, 2.8, 0.85);
+        }
+        break;
+      }
+
+      case 'magnet_ball': {
+        const distBall = Math.hypot(this.ballPos.x - collector.x, this.ballPos.z - collector.z);
+        if (!this.ballOwner || (this.ballOwner.team !== collector.team && distBall < 14.5)) {
+          if (this.ballOwner && this.ballOwner.team !== collector.team) {
+            this.ballOwner.stunTimer = Math.max(this.ballOwner.stunTimer, 0.6);
+          }
+          this.ballOwner = collector;
+          this.ballPickupLock = 0.35;
+          if (collector.team === 'player' && collector.role !== 'gk') {
+            this.activePlayerIndex = collectorIndex;
+            this.autoSwitchCooldown = 0.8;
+          }
+        }
+        collector.boostTimer = Math.max(collector.boostTimer, 3.2);
+        this.spawnParticles(this.ballPos.x, 0.7, this.ballPos.z, '#34d399', 14, 4.5, 0.95);
+        break;
+      }
+    }
   }
 
   private passBall(passer: PlayerEntity): void {
@@ -1950,6 +2843,7 @@ export class MagiaSoccerEngine {
       const targetIdx = this.players.indexOf(bestTarget);
       if (targetIdx !== -1 && bestTarget.role !== 'gk') {
         this.activePlayerIndex = targetIdx;
+        this.autoSwitchCooldown = 0.85;
       }
     }
     soundEngine.playPass();
@@ -2006,7 +2900,15 @@ export class MagiaSoccerEngine {
   }
 
   private shootBall(shooter: PlayerEntity, powerFactor: number, isMagic: boolean): void {
-    this.computeAimedShotVelocity(shooter, powerFactor, isMagic, this.shotVelScratch);
+    let effectiveMagic = isMagic;
+    let effectivePower = powerFactor;
+    if (shooter.superShotTimer > 0) {
+      effectiveMagic = true;
+      effectivePower = Math.max(powerFactor, 1.32);
+      shooter.superShotTimer = 0;
+    }
+
+    this.computeAimedShotVelocity(shooter, effectivePower, effectiveMagic, this.shotVelScratch);
 
     this.ballOwner = null;
     this.ballPickupLock = 0.25;
@@ -2015,7 +2917,7 @@ export class MagiaSoccerEngine {
     this.ballVel.y = this.shotVelScratch.y;
     shooter.kickTimer = 0.36;
 
-    if (isMagic) {
+    if (effectiveMagic) {
       this.ballMagicShotTimer = 1.65;
       this.ballMagicColor.set(shooter.def.accentColor);
     }
@@ -2028,20 +2930,22 @@ export class MagiaSoccerEngine {
       this.ballPos.y,
       this.ballPos.z,
       shooter.def.accentColor,
-      isMagic ? 22 : 10,
+      effectiveMagic ? 22 : 10,
       5.5,
       1,
     );
-    soundEngine.playKick(isMagic ? 1.5 : powerFactor);
+    soundEngine.playKick(effectiveMagic ? 1.5 : effectivePower);
   }
 
-  private castMagicPower(caster: PlayerEntity): void {
+  private castMagicPower(caster: PlayerEntity, fromBonus = false): void {
     caster.castTimer = 0.6;
     soundEngine.playMagicCast();
 
-    this.bannerText = `${caster.def.name}: ${caster.def.powerName}!`;
+    this.bannerText = fromBonus
+      ? `BONUS MAGIA! ${caster.def.name}: ${caster.def.powerName}!`
+      : `${caster.def.name}: ${caster.def.powerName}!`;
     this.bannerTone = 'magic';
-    this.bannerTimer = 1.7;
+    this.bannerTimer = 1.75;
 
     const ringMat = this.magicRingEffectMesh.material as THREE.MeshBasicMaterial;
     ringMat.color.set(caster.def.accentColor);
@@ -2168,13 +3072,15 @@ export class MagiaSoccerEngine {
           b.z += nz * overlap;
 
           if (a.team !== b.team && this.ballPickupLock <= 0) {
-            if (this.ballOwner === a && (b.dashTimer > 0 || b.slideTimer > 0 || Math.random() < 0.12)) {
+            const aerialDuel = a.y > 0.45 && b.y > 0.45;
+            const stealChance = aerialDuel ? 0.38 : 0.12;
+            if (this.ballOwner === a && (b.dashTimer > 0 || b.slideTimer > 0 || Math.random() < stealChance)) {
               this.ballOwner = b;
               this.ballPickupLock = 0.42;
               a.stunTimer = Math.max(a.stunTimer, b.slideTimer > 0 ? 0.75 : 0.35);
               if (b.team === 'player') this.stats.steals++;
               soundEngine.playSteal();
-            } else if (this.ballOwner === b && (a.dashTimer > 0 || a.slideTimer > 0 || Math.random() < 0.12)) {
+            } else if (this.ballOwner === b && (a.dashTimer > 0 || a.slideTimer > 0 || Math.random() < stealChance)) {
               this.ballOwner = a;
               this.ballPickupLock = 0.42;
               b.stunTimer = Math.max(b.stunTimer, a.slideTimer > 0 ? 0.75 : 0.35);
@@ -2187,8 +3093,301 @@ export class MagiaSoccerEngine {
     }
   }
 
+  private dismissHazard(withBurst: boolean): void {
+    if (this.hazard.active && withBurst) {
+      this.spawnParticles(this.hazard.x, 1.0, this.hazard.z, this.hazard.color, 20, 5.8, 1.1);
+    }
+    this.hazard.active = false;
+    this.hazard.carryingBall = false;
+    this.hazard.carryTimer = 0;
+    if (this.hazardVisuals) {
+      this.hazardVisuals.impGroup.visible = false;
+      this.hazardVisuals.wispGroup.visible = false;
+      this.hazardVisuals.spellGroup.visible = false;
+    }
+  }
+
+  private spawnRandomHazard(): void {
+    const types: FieldHazardType[] = [
+      'ball_snatcher_monster',
+      'distraction_wisp',
+      'chaos_spell',
+    ];
+    const picked = types[Math.floor(Math.random() * types.length)];
+    const sideSign = Math.random() < 0.5 ? -1 : 1;
+
+    this.hazard.active = true;
+    this.hazard.type = picked;
+    this.hazard.carryingBall = false;
+    this.hazard.carryTimer = 0;
+    this.hazard.stealCooldown = 0.5;
+    this.hazard.phase = Math.random() * Math.PI * 2;
+
+    this.hazardVisuals.impGroup.visible = false;
+    this.hazardVisuals.wispGroup.visible = false;
+    this.hazardVisuals.spellGroup.visible = false;
+
+    if (picked === 'ball_snatcher_monster') {
+      this.hazard.color = '#c026d3';
+      this.hazard.x = (Math.random() * 2 - 1) * 10;
+      this.hazard.z = sideSign * (PITCH_HALF_D - 2.2);
+      this.hazard.vx = 0;
+      this.hazard.vz = -sideSign * 3;
+      this.hazard.yaw = Math.atan2(this.hazard.vx, this.hazard.vz);
+      this.hazard.maxLife = 10.0;
+      this.hazard.life = 10.0;
+      this.hazard.warmupTimer = 0.45;
+      this.hazardVisuals.impGroup.position.set(this.hazard.x, 0, this.hazard.z);
+      this.hazardVisuals.impGroup.visible = true;
+      this.bannerText = 'FOLLETTO RUBAPALLA IN CAMPO!';
+    } else if (picked === 'distraction_wisp') {
+      this.hazard.color = '#a855f7';
+      this.hazard.x = (Math.random() * 2 - 1) * 14;
+      this.hazard.z = (Math.random() * 2 - 1) * 8;
+      this.hazard.vx = (Math.random() < 0.5 ? -1 : 1) * 3.6;
+      this.hazard.vz = (Math.random() * 2 - 1) * 2.4;
+      this.hazard.yaw = Math.atan2(this.hazard.vx, this.hazard.vz);
+      this.hazard.maxLife = 9.5;
+      this.hazard.life = 9.5;
+      this.hazard.warmupTimer = 0.65;
+      this.hazardVisuals.wispGroup.position.set(this.hazard.x, 0, this.hazard.z);
+      this.hazardVisuals.wispGroup.visible = true;
+      this.bannerText = 'SPETTRO IPNOTICO! ATTENTI ALLA DISTRAZIONE!';
+    } else {
+      this.hazard.color = '#f43f5e';
+      // Place near midfield / active play zone with brief telegraph warmup
+      this.hazard.x = THREE.MathUtils.clamp(
+        this.ballPos.x * 0.45 + (Math.random() * 2 - 1) * 9,
+        -PITCH_HALF_W + 9,
+        PITCH_HALF_W - 9,
+      );
+      this.hazard.z = (Math.random() * 2 - 1) * (PITCH_HALF_D - 4.5);
+      this.hazard.vx = (Math.random() * 2 - 1) * 2.4;
+      this.hazard.vz = (Math.random() * 2 - 1) * 2.0;
+      this.hazard.yaw = 0;
+      this.hazard.maxLife = 8.8;
+      this.hazard.life = 8.8;
+      this.hazard.warmupTimer = 0.95;
+      this.hazardVisuals.spellGroup.position.set(this.hazard.x, 0, this.hazard.z);
+      this.hazardVisuals.spellGroup.visible = true;
+      this.bannerText = 'INCANTESIMO IN CAMPO: VORTICE CAOTICO!';
+    }
+
+    this.bannerTone = 'magic';
+    this.bannerTimer = 1.9;
+    soundEngine.playMonsterSpawn();
+    this.spawnParticles(this.hazard.x, 1.0, this.hazard.z, this.hazard.color, 22, 5.5, 1.15);
+  }
+
+  private updateFieldHazard(dt: number): void {
+    if (!this.hazard.active) {
+      this.hazardSpawnTimer -= dt;
+      if (this.hazardSpawnTimer <= 0) {
+        this.spawnRandomHazard();
+      }
+      return;
+    }
+
+    const h = this.hazard;
+    h.life -= dt;
+    h.phase += dt;
+    h.warmupTimer = Math.max(0, h.warmupTimer - dt);
+    h.stealCooldown = Math.max(0, h.stealCooldown - dt);
+
+    if (h.life <= 0) {
+      if (h.carryingBall) {
+        this.flingBallFromMonster();
+      }
+      this.dismissHazard(true);
+      this.hazardSpawnTimer = 15.5 + Math.random() * 6.5;
+      return;
+    }
+
+    if (h.type === 'ball_snatcher_monster') {
+      if (h.carryingBall) {
+        h.carryTimer -= dt;
+        // Zig-zag run away toward midfield before flinging the ball!
+        const fleeAngle = Math.sin(h.phase * 6.5) * 1.1 + (h.x > 0 ? Math.PI : 0);
+        const speed = 7.4;
+        h.vx = THREE.MathUtils.damp(h.vx, Math.cos(fleeAngle) * speed, 6, dt);
+        h.vz = THREE.MathUtils.damp(h.vz, Math.sin(fleeAngle) * speed, 6, dt);
+        h.x = THREE.MathUtils.clamp(h.x + h.vx * dt, -PITCH_HALF_W + 3.5, PITCH_HALF_W - 3.5);
+        h.z = THREE.MathUtils.clamp(h.z + h.vz * dt, -PITCH_HALF_D + 2.2, PITCH_HALF_D - 2.2);
+        h.yaw = Math.atan2(h.vx, h.vz);
+
+        if (Math.random() < 0.45) {
+          this.spawnParticles(h.x, 0.7, h.z, '#e879f9', 1, 2.2, 0.75);
+        }
+
+        if (h.carryTimer <= 0) {
+          this.flingBallFromMonster();
+          this.dismissHazard(true);
+          this.hazardSpawnTimer = 16.0 + Math.random() * 6.0;
+          return;
+        }
+      } else {
+        // Chase the ball or ball carrier
+        const tx = this.ballPos.x;
+        const tz = this.ballPos.z;
+        const dx = tx - h.x;
+        const dz = tz - h.z;
+        const dist = Math.hypot(dx, dz);
+        const chaseSpeed = 6.35;
+        if (dist > 0.2) {
+          h.vx = THREE.MathUtils.damp(h.vx, (dx / dist) * chaseSpeed, 7, dt);
+          h.vz = THREE.MathUtils.damp(h.vz, (dz / dist) * chaseSpeed, 7, dt);
+          h.yaw = Math.atan2(h.vx, h.vz);
+        }
+        h.x = THREE.MathUtils.clamp(h.x + h.vx * dt, -PITCH_HALF_W + 2.5, PITCH_HALF_W - 2.5);
+        h.z = THREE.MathUtils.clamp(h.z + h.vz * dt, -PITCH_HALF_D + 1.5, PITCH_HALF_D - 1.5);
+
+        if (h.warmupTimer <= 0 && h.stealCooldown <= 0 && dist < 1.52) {
+          const carrier = this.ballOwner;
+          const ballLowEnough = carrier ? carrier.y < 1.35 : this.ballPos.y < 1.55;
+          if (ballLowEnough && (!carrier || carrier.role !== 'gk')) {
+            if (carrier) {
+              carrier.stunTimer = Math.max(carrier.stunTimer, 0.6);
+              carrier.distractTimer = Math.max(carrier.distractTimer, 0.9);
+              this.ballOwner = null;
+            }
+            h.carryingBall = true;
+            h.carryTimer = 1.15;
+            this.ballPickupLock = 0.25;
+            soundEngine.playTrickEffect();
+            this.bannerText = 'IL FOLLETTO HA RUBATO LA PALLA!';
+            this.bannerTone = 'magic';
+            this.bannerTimer = 1.45;
+            this.spawnParticles(h.x, 0.9, h.z, '#fde047', 18, 5.2, 1.0);
+          }
+        }
+      }
+    } else if (h.type === 'distraction_wisp') {
+      // Drifts in an enchanting weaving path toward nearest non-GK player
+      let nearestP: PlayerEntity | null = null;
+      let nearestD = Infinity;
+      for (const p of this.players) {
+        if (p.role === 'gk' || p.distractImmuneTimer > 0) continue;
+        const d = Math.hypot(p.x - h.x, p.z - h.z);
+        if (d < nearestD) {
+          nearestD = d;
+          nearestP = p;
+        }
+      }
+      if (nearestP && nearestD > 0.3) {
+        const dx = nearestP.x - h.x;
+        const dz = nearestP.z - h.z;
+        const speed = 4.25;
+        const swayX = -dz / nearestD;
+        const swayZ = dx / nearestD;
+        const wave = Math.sin(h.phase * 3.8) * 1.6;
+        h.vx = THREE.MathUtils.damp(h.vx, (dx / nearestD) * speed + swayX * wave, 4.5, dt);
+        h.vz = THREE.MathUtils.damp(h.vz, (dz / nearestD) * speed + swayZ * wave, 4.5, dt);
+      }
+      h.x = THREE.MathUtils.clamp(h.x + h.vx * dt, -PITCH_HALF_W + 4.5, PITCH_HALF_W - 4.5);
+      h.z = THREE.MathUtils.clamp(h.z + h.vz * dt, -PITCH_HALF_D + 2.2, PITCH_HALF_D - 2.2);
+      h.yaw = Math.atan2(h.vx, h.vz);
+
+      if (h.warmupTimer <= 0) {
+        for (const p of this.players) {
+          if (p.role === 'gk' || p.distractImmuneTimer > 0 || p.y > 1.75) continue;
+          const d = Math.hypot(p.x - h.x, p.z - h.z);
+          if (d < 2.65) {
+            p.distractTimer = 1.65;
+            p.distractImmuneTimer = 3.8;
+            soundEngine.playTrickEffect();
+            this.spawnParticles(p.x, 1.6, p.z, '#e879f9', 14, 4.2, 0.9);
+            if (p.team === 'player' && this.players[this.activePlayerIndex] === p) {
+              this.bannerText = `${p.def.name} DISTRATTA DALLO SPETTRO!`;
+              this.bannerTone = 'magic';
+              this.bannerTimer = 1.3;
+            }
+          }
+        }
+      }
+    } else {
+      // Chaos Spell Vortex: drifts gently, pulls/launches ball upward & spins nearby players
+      h.x += h.vx * dt;
+      h.z += h.vz * dt;
+      if (h.x < -PITCH_HALF_W + 7 || h.x > PITCH_HALF_W - 7) h.vx *= -1;
+      if (h.z < -PITCH_HALF_D + 3.2 || h.z > PITCH_HALF_D - 3.2) h.vz *= -1;
+
+      if (h.warmupTimer <= 0) {
+        // Players caught in the spell vortex get spun outward & distracted (jump to avoid!)
+        for (const p of this.players) {
+          if (p.role === 'gk' || p.y > 1.45) continue;
+          const dx = p.x - h.x;
+          const dz = p.z - h.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 2.25) {
+            const nx = d > 0.05 ? dx / d : 1;
+            const nz = d > 0.05 ? dz / d : 0;
+            p.vx = nx * 9.5;
+            p.vz = nz * 9.5;
+            if (p.distractImmuneTimer <= 0) {
+              p.distractTimer = Math.max(p.distractTimer, 1.2);
+              p.distractImmuneTimer = 2.6;
+              soundEngine.playTrickEffect();
+            }
+            if (this.ballOwner === p && h.stealCooldown <= 0) {
+              this.ballOwner = null;
+              this.ballPickupLock = 0.35;
+              this.ballVel.x = (Math.random() * 2 - 1) * 9.5;
+              this.ballVel.z = (Math.random() * 2 - 1) * 7.5;
+              this.ballVel.y = 9.2;
+              h.stealCooldown = 1.2;
+              this.bannerText = 'VORTICE CAOTICO! PALLA IN ARIA!';
+              this.bannerTone = 'magic';
+              this.bannerTimer = 1.35;
+              this.spawnParticles(h.x, 1.0, h.z, '#fb7185', 18, 5.5, 1.05);
+            }
+          }
+        }
+
+        // Loose ball caught in vortex gets whipped upward playfully
+        if (!this.ballOwner && h.stealCooldown <= 0) {
+          const bDist = Math.hypot(this.ballPos.x - h.x, this.ballPos.z - h.z);
+          if (bDist < 2.2 && this.ballPos.y < 2.4) {
+            this.ballVel.x += (Math.random() * 2 - 1) * 7.0;
+            this.ballVel.z += (Math.random() * 2 - 1) * 7.0;
+            this.ballVel.y = Math.max(this.ballVel.y, 8.6);
+            h.stealCooldown = 1.1;
+            soundEngine.playTrickEffect();
+            this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#fde047', 12, 4.5, 0.9);
+          }
+        }
+      }
+    }
+  }
+
+  private flingBallFromMonster(): void {
+    const h = this.hazard;
+    h.carryingBall = false;
+    this.ballOwner = null;
+    this.ballPickupLock = 0.25;
+    const ang = Math.random() * Math.PI * 2;
+    this.ballVel.x = Math.cos(ang) * 11.5;
+    this.ballVel.z = Math.sin(ang) * 9.5;
+    this.ballVel.y = 7.4;
+    soundEngine.playKick(1.1);
+    this.spawnParticles(this.ballPos.x, 0.9, this.ballPos.z, '#fde047', 16, 5.0, 1.0);
+  }
+
   private updateBall(dt: number): void {
-    if (this.ballOwner) {
+    if (
+      this.hazard.active &&
+      this.hazard.type === 'ball_snatcher_monster' &&
+      this.hazard.carryingBall
+    ) {
+      const h = this.hazard;
+      this.ballPos.x = h.x + Math.sin(h.yaw) * 0.85;
+      this.ballPos.z = h.z + Math.cos(h.yaw) * 0.85;
+      this.ballPos.y = BALL_RADIUS + 0.32 + Math.abs(Math.sin(h.phase * 10)) * 0.22;
+      this.ballVel.x = h.vx;
+      this.ballVel.z = h.vz;
+      this.ballVel.y = 0;
+      this.ballMesh.rotation.z -= h.vx * dt * 2.2;
+      this.ballMesh.rotation.x += h.vz * dt * 2.2;
+    } else if (this.ballOwner) {
       const owner = this.ballOwner;
       const fwdX = Math.sin(owner.yaw);
       const fwdZ = Math.cos(owner.yaw);
@@ -2516,10 +3715,76 @@ export class MagiaSoccerEngine {
         ringMat.opacity = 0;
       }
 
+      if (p.distractTimer > 0 && p.stunTimer <= 0 && p.slideTimer <= 0) {
+        rig.torso.rotation.z += Math.sin(elapsed * 14 + i) * 0.24;
+        if (Math.random() < 0.25) {
+          this.spawnParticles(p.x, p.y + 1.85, p.z, '#f0abfc', 1, 1.5, 0.55);
+        }
+      }
+
       const auraMat = rig.auraMesh.material as THREE.MeshBasicMaterial;
-      auraMat.opacity = p.castTimer > 0 || p.boostTimer > 0 || p.isFlying ? 0.32 : 0;
+      auraMat.opacity =
+        p.castTimer > 0 || p.boostTimer > 0 || p.superShotTimer > 0 || p.distractTimer > 0 || p.isFlying
+          ? 0.32
+          : 0;
       rig.auraMesh.position.y = p.y + 0.95;
       rig.auraMesh.rotation.y = elapsed * 3.0;
+    }
+
+    // Animate active 3D field bonus orbs
+    for (let i = 0; i < this.fieldBonuses.length; i++) {
+      const b = this.fieldBonuses[i];
+      if (!b.active) continue;
+      const bobY = 1.05 + Math.sin(elapsed * 3.4 + b.phase) * 0.22;
+      b.coreMesh.position.y = bobY;
+      b.coreMesh.rotation.y += dt * 2.3;
+      b.coreMesh.rotation.x = Math.sin(elapsed * 2.1 + b.phase) * 0.28;
+
+      b.ringMesh.position.y = bobY;
+      b.ringMesh.rotation.x = Math.PI * 0.35 + Math.sin(elapsed * 2.2 + b.phase) * 0.28;
+      b.ringMesh.rotation.z += dt * 2.7;
+
+      b.satellitePivot.position.y = bobY;
+      b.satellitePivot.rotation.y -= dt * 3.2;
+
+      const pulse = 0.92 + Math.sin(elapsed * 5.0 + b.phase) * 0.12;
+      b.floorRingMesh.scale.setScalar(pulse);
+      const expiringBlink = b.life < 3.0 ? 0.42 + Math.abs(Math.sin(elapsed * 10)) * 0.5 : 0.85;
+      b.floorRingMat.opacity = expiringBlink;
+      b.floorGlowMat.opacity = expiringBlink * 0.28;
+    }
+
+    // Animate active 3D field monster or chaos spell
+    if (this.hazard.active) {
+      const h = this.hazard;
+      const v = this.hazardVisuals;
+      if (h.type === 'ball_snatcher_monster') {
+        v.impGroup.position.set(h.x, 0, h.z);
+        v.impBodyPivot.rotation.y = h.yaw;
+        v.impBodyPivot.position.y = Math.abs(Math.sin(elapsed * 10.5)) * 0.32;
+        v.impBodyPivot.rotation.z = Math.sin(elapsed * 10.5) * 0.12;
+        const wingFlap = Math.sin(elapsed * 20) * 0.55;
+        v.impWingL.rotation.y = 0.35 + wingFlap;
+        v.impWingR.rotation.y = -0.35 - wingFlap;
+      } else if (h.type === 'distraction_wisp') {
+        v.wispGroup.position.set(h.x, 0, h.z);
+        v.wispBodyPivot.rotation.y = h.yaw;
+        v.wispBodyPivot.position.y = Math.sin(elapsed * 4.2) * 0.24;
+        v.wispHalo.rotation.z = elapsed * 4.5;
+        v.wispOrbiter.rotation.y = elapsed * 3.8;
+      } else {
+        v.spellGroup.position.set(h.x, 0, h.z);
+        const warmupScale = h.warmupTimer > 0 ? 0.45 + (1 - h.warmupTimer / 0.95) * 0.55 : 1.0;
+        v.spellGroup.scale.setScalar(warmupScale);
+        v.spellOuterRing.rotation.z = elapsed * 1.8;
+        v.spellInnerRing.rotation.z = -elapsed * 3.2;
+        v.spellBandA.rotation.z = elapsed * 5.2;
+        v.spellBandA.position.y = 0.65 + Math.sin(elapsed * 4.5) * 0.22;
+        v.spellBandB.rotation.z = -elapsed * 4.4;
+        v.spellBandB.position.y = 1.45 + Math.cos(elapsed * 4.5) * 0.22;
+        v.spellCrystal.rotation.y = elapsed * 3.4;
+        v.spellCrystal.position.y = 1.15 + Math.sin(elapsed * 5.0) * 0.18;
+      }
     }
 
     this.updateTrajectoryPreview(elapsed);
@@ -2622,6 +3887,21 @@ export class MagiaSoccerEngine {
   private emitHud(): void {
     const active = this.players[this.activePlayerIndex] ?? this.players[0];
     const hasBall = this.ballOwner === active;
+    const activeBonusLabel =
+      active && active.distractTimer > 0.15
+        ? 'Distratto!'
+        : active && active.superShotTimer > 0
+        ? 'Tiro Meteora'
+        : active && active.boostTimer > 0.3
+        ? 'Turbo Stellare'
+        : null;
+    const isFairy = Boolean(active && active.def.faction === 'fairies');
+    const jumpOrFlightGauge = active
+      ? isFairy
+        ? active.flightFuel
+        : Math.max(0, Math.min(100, (1 - active.jumpCooldown / 1.05) * 100))
+      : 100;
+
     this.onHudUpdate({
       playerScore: this.stats.playerScore,
       aiScore: this.stats.aiScore,
@@ -2630,14 +3910,15 @@ export class MagiaSoccerEngine {
       aiMagicCharge: this.aiMagicCharge,
       activeCharacterName: active ? active.def.name : 'Bluma',
       activePowerName: active ? active.def.powerName : 'Magia',
+      activeBonusLabel,
       hasBall,
       isSliding: active ? active.slideTimer > 0 : false,
       slideCooldownRatio: active ? Math.min(1, active.slideCooldown / 1.2) : 0,
       isAimingShot: Boolean(hasBall && this.input.shootHeld),
       shootChargeRatio: hasBall && this.input.shootHeld ? Math.min(1, this.shootChargeTime / 0.85) : 0,
-      canFly: Boolean(active && active.def.faction === 'fairies'),
+      canFly: isFairy,
       isFlying: Boolean(active && (active.y > 0.12 || active.isFlying)),
-      flightFuel: active ? active.flightFuel : 100,
+      flightFuel: jumpOrFlightGauge,
       bannerText: this.bannerText,
       bannerTone: this.bannerTone,
       isPaused: this.isPaused,
@@ -2651,6 +3932,20 @@ export class MagiaSoccerEngine {
         x: this.ballPos.x / PITCH_HALF_W,
         z: this.ballPos.z / PITCH_HALF_D,
       },
+      radarBonuses: this.fieldBonuses
+        .filter((b) => b.active)
+        .map((b) => ({
+          x: b.x / PITCH_HALF_W,
+          z: b.z / PITCH_HALF_D,
+          color: b.color,
+        })),
+      radarHazard: this.hazard.active
+        ? {
+            x: this.hazard.x / PITCH_HALF_W,
+            z: this.hazard.z / PITCH_HALF_D,
+            color: this.hazard.color,
+          }
+        : null,
     });
   }
 

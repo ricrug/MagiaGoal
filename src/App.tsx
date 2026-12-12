@@ -2,6 +2,7 @@ import { Play } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { CustomizationPanel } from './components/CustomizationPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LandscapeGuard } from './components/LandscapeGuard';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { MatchArenaView } from './components/MatchArenaView';
 import { MatchSetupPanel } from './components/MatchSetupPanel';
@@ -206,6 +207,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <MagiaGoalApp />
+      <LandscapeGuard />
     </ErrorBoundary>
   );
 }

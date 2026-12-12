@@ -28,3 +28,19 @@
   user-select: none;
   -webkit-user-select: none;
 }
+
+@keyframes rotate-to-landscape {
+  0%, 15% {
+    transform: rotate(0deg);
+  }
+  45%, 75% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-rotate-landscape {
+  animation: rotate-to-landscape 2.6s ease-in-out infinite;
+}

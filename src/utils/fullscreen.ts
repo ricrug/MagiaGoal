@@ -26,22 +26,59 @@ export function isFullscreenActive(): boolean {
   return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
 }
 
+type OrientationLockType = 'landscape' | 'landscape-primary' | 'landscape-secondary' | 'any';
+
+type LockableScreenOrientation = ScreenOrientation & {
+  lock?: (orientation: OrientationLockType) => Promise<void>;
+  unlock?: () => void;
+};
+
+export function isOrientationLockSupported(): boolean {
+  if (typeof window === 'undefined') return false;
+  const orientation = window.screen?.orientation as LockableScreenOrientation | undefined;
+  return typeof orientation?.lock === 'function';
+}
+
+export async function lockLandscapeOrientation(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const orientation = window.screen?.orientation as LockableScreenOrientation | undefined;
+  if (typeof orientation?.lock !== 'function') return false;
+  try {
+    await orientation.lock('landscape');
+    return true;
+  } catch {
+    try {
+      await orientation.lock('landscape-primary');
+      return true;
+    } catch {
+      // Gracefully ignore when browser requires fullscreen or disallows orientation lock
+      return false;
+    }
+  }
+}
+
 export async function enterFullscreen(): Promise<boolean> {
   if (typeof document === 'undefined') return false;
-  if (isFullscreenActive()) return true;
+  if (isFullscreenActive()) {
+    await lockLandscapeOrientation();
+    return true;
+  }
   const el = document.documentElement as FullscreenEl;
   try {
     if (typeof el.requestFullscreen === 'function') {
       await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+      await lockLandscapeOrientation();
       return true;
     }
     if (typeof el.webkitRequestFullscreen === 'function') {
       await el.webkitRequestFullscreen();
+      await lockLandscapeOrientation();
       return true;
     }
   } catch {
     // Gracefully ignore when browser or iframe blocks fullscreen
   }
+  await lockLandscapeOrientation();
   return false;
 }
 

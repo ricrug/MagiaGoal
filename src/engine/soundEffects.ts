@@ -595,6 +595,92 @@ class ArcadeSoundEngine {
     src.start(now);
     src.stop(now + 0.12);
   }
+
+  public playPowerUp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const t0 = now + idx * 0.045;
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.06, t0 + 0.16);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.095, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+      osc.connect(gain);
+      gain.connect(this.compressor!);
+      osc.start(t0);
+      osc.stop(t0 + 0.24);
+    });
+  }
+
+  public playMonsterSpawn(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    // Playful eerie warble sweep
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const gain = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.22);
+    osc.frequency.exponentialRampToValueAtTime(165, now + 0.5);
+
+    lfo.type = 'sine';
+    lfo.frequency.value = 18;
+    lfoGain.gain.value = 28;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1400;
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.085, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.compressor);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.54);
+    lfo.stop(now + 0.54);
+  }
+
+  public playTrickEffect(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    const seq = [660, 493.88, 587.33, 392];
+    seq.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const t0 = now + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, t0);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.84, t0 + 0.11);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(0.085, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.13);
+      osc.connect(gain);
+      gain.connect(this.compressor!);
+      osc.start(t0);
+      osc.stop(t0 + 0.14);
+    });
+  }
 }
 
 export const soundEngine = new ArcadeSoundEngine();

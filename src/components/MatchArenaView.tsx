@@ -4,6 +4,7 @@ import { getFactionDisplayName, getStadiumDisplayName } from '../data/gameData';
 import { MagiaSoccerEngine } from '../engine/MagiaSoccerEngine';
 import { soundEngine } from '../engine/soundEffects';
 import { enterFullscreen, exitFullscreen, isFullscreenActive } from '../utils/fullscreen';
+import { useIsPortrait } from '../hooks/useIsPortrait';
 import { computeMatchPoints } from '../utils/scoring';
 import type { LiveMatchHudState, MatchStats, TeamCustomization } from '../types/game';
 import { MobileControlsOverlay } from './MobileControlsOverlay';
@@ -43,6 +44,7 @@ export function MatchArenaView({
     aiMagicCharge: 40,
     activeCharacterName: config.captainId,
     activePowerName: 'Magia',
+    activeBonusLabel: null,
     hasBall: false,
     isSliding: false,
     slideCooldownRatio: 0,
@@ -56,9 +58,12 @@ export function MatchArenaView({
     isPaused: false,
     radarPlayers: [],
     radarBall: { x: 0, z: 0 },
+    radarBonuses: [],
+    radarHazard: null,
   });
 
   const [finalStats, setFinalStats] = useState<MatchStats | null>(null);
+  const isPortrait = useIsPortrait();
 
   const stadiumName = getStadiumDisplayName(config.stadiumId, config.customStadiumNames);
 
@@ -157,6 +162,16 @@ export function MatchArenaView({
     };
   }, []);
 
+  // Automatically pause an active match if the device is rotated to portrait
+  useEffect(() => {
+    if (isPortrait && !finalStats) {
+      const engine = engineRef.current;
+      if (engine && !engine.getPaused()) {
+        engine.setPaused(true);
+      }
+    }
+  }, [isPortrait, finalStats]);
+
   // Handle tablet/Android Back gesture smoothly instead of trapping or killing the app
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -251,6 +266,12 @@ export function MatchArenaView({
 
         {/* Active character info + Utility Buttons */}
         <div className="pointer-events-auto flex items-center gap-2">
+          {hud.activeBonusLabel && (
+            <div className="rounded-xl border border-amber-300/60 bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 shadow-lg">
+              {hud.activeBonusLabel}
+            </div>
+          )}
+
           <div className="hidden items-center gap-2 rounded-xl border border-white/15 bg-[#0b0d1c]/88 px-3 py-2 text-xs text-slate-200 md:flex">
             <span className="font-semibold text-white">{hud.activeCharacterName}</span>
             <span className="text-slate-500">·</span>
@@ -321,6 +342,27 @@ export function MatchArenaView({
                   }`}
                 />
               ))}
+              {hud.radarBonuses.map((rb, idx) => (
+                <span
+                  key={`b_${idx}`}
+                  style={{
+                    left: `${((rb.x + 1) * 0.5) * 100}%`,
+                    top: `${((rb.z + 1) * 0.5) * 100}%`,
+                    backgroundColor: rb.color,
+                  }}
+                  className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-white/90"
+                />
+              ))}
+              {hud.radarHazard && (
+                <span
+                  style={{
+                    left: `${((hud.radarHazard.x + 1) * 0.5) * 100}%`,
+                    top: `${((hud.radarHazard.z + 1) * 0.5) * 100}%`,
+                    backgroundColor: hud.radarHazard.color,
+                  }}
+                  className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-amber-200 ring-2 ring-fuchsia-400/70"
+                />
+              )}
               <span
                 style={{
                   left: `${((hud.radarBall.x + 1) * 0.5) * 100}%`,
@@ -373,11 +415,12 @@ export function MatchArenaView({
               <p className="mt-1">
                 <span className="text-emerald-300">Senza palla:</span> Scivolata (K / F) per rubare palla · Cambia (J) · Scatto (Shift)
               </p>
-              {hud.canFly && (
-                <p className="mt-1">
-                  <span className="text-sky-300">Ali Fate:</span> Tocca Spazio / V per saltare, tieni premuto per volare
-                </p>
-              )}
+              <p className="mt-1">
+                <span className="text-sky-300">Salto{hud.canFly ? ' & Ali' : ''}:</span>{' '}
+                {hud.canFly
+                  ? 'Tocca Spazio / V per saltare, tieni premuto per volare'
+                  : 'Premi Spazio / V per saltare e intercettare palle alte'}
+              </p>
             </div>
 
             <div className="mt-5 flex flex-col gap-3">

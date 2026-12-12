@@ -31,7 +31,7 @@ export default defineConfig(() => {
           theme_color: '#080914',
           background_color: '#080914',
           display: 'standalone',
-          orientation: 'any',
+          orientation: 'landscape',
           start_url: base,
           scope: base,
           icons: [

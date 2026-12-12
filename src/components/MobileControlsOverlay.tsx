@@ -128,59 +128,61 @@ export function MobileControlsOverlay({
       {/* Right: Arcade Action Buttons */}
       <div className="pointer-events-auto flex flex-col items-end gap-2">
         <div className="touch-none-control flex items-end gap-2.5 sm:gap-3">
-          {/* Fairy Jump & Flight Button */}
-          {canFly && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                onFlyStart();
-              }}
-              onPointerUp={(e) => {
-                e.preventDefault();
-                onFlyEnd();
-              }}
-              onPointerCancel={() => {
-                onFlyEnd();
-              }}
-              className={`relative flex min-h-[56px] min-w-[56px] flex-col items-center justify-center rounded-full border shadow-lg transition-transform active:scale-95 sm:h-16 sm:w-16 ${
-                isFlying
-                  ? 'scale-105 border-sky-200 bg-gradient-to-br from-sky-500 to-fuchsia-500 text-white shadow-sky-400/40'
-                  : 'border-sky-300/60 bg-[#0b0d1c]/88 text-sky-200'
-              }`}
-              aria-label="Tocca per saltare, tieni premuto per volare"
+          {/* Jump & Fairy Flight Button */}
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              onFlyStart();
+            }}
+            onPointerUp={(e) => {
+              e.preventDefault();
+              onFlyEnd();
+            }}
+            onPointerCancel={() => {
+              onFlyEnd();
+            }}
+            className={`relative flex min-h-[56px] min-w-[56px] flex-col items-center justify-center rounded-full border shadow-lg transition-transform active:scale-95 sm:h-16 sm:w-16 ${
+              isFlying
+                ? 'scale-105 border-sky-200 bg-gradient-to-br from-sky-500 to-fuchsia-500 text-white shadow-sky-400/40'
+                : 'border-sky-300/60 bg-[#0b0d1c]/88 text-sky-200'
+            }`}
+            aria-label={
+              canFly
+                ? 'Tocca per saltare, tieni premuto per volare'
+                : 'Tocca per saltare'
+            }
+          >
+            <svg
+              className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
+              viewBox="0 0 60 60"
             >
-              <svg
-                className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
-                viewBox="0 0 60 60"
-              >
-                <circle
-                  cx="30"
-                  cy="30"
-                  r="26"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.14)"
-                  strokeWidth="3.5"
-                />
-                <circle
-                  cx="30"
-                  cy="30"
-                  r="26"
-                  fill="none"
-                  stroke={isFlying ? '#fef08a' : '#38bdf8'}
-                  strokeWidth="3.5"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={flightRingOffset}
-                  strokeLinecap="round"
-                />
-              </svg>
-              <Feather className="h-5 w-5" />
-              <span className="text-[10px] font-semibold tracking-tight">
-                {isFlying ? 'Volo' : 'Salta'}
-              </span>
-            </button>
-          )}
+              <circle
+                cx="30"
+                cy="30"
+                r="26"
+                fill="none"
+                stroke="rgba(255,255,255,0.14)"
+                strokeWidth="3.5"
+              />
+              <circle
+                cx="30"
+                cy="30"
+                r="26"
+                fill="none"
+                stroke={isFlying ? '#fef08a' : '#38bdf8'}
+                strokeWidth="3.5"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={flightRingOffset}
+                strokeLinecap="round"
+              />
+            </svg>
+            <Feather className="h-5 w-5" />
+            <span className="text-[10px] font-semibold tracking-tight">
+              {canFly && isFlying ? 'Volo' : 'Salta'}
+            </span>
+          </button>
 
           <div className="relative grid grid-cols-2 gap-2.5 sm:gap-3">
             {/* Magic Power Button */}
@@ -362,8 +364,8 @@ export function MobileControlsOverlay({
 
         <span className="hidden text-[11px] font-medium text-slate-300/85 md:inline">
           {hasBall
-            ? `J Passa · Tieni K + Frecce per mirare${canFly ? ' · Spazio/V Salta & Vola' : ''} · E Magia`
-            : `J Cambia · K o F Scivolata${canFly ? ' · Spazio/V Salta & Vola' : ''} · Shift Scatto`}
+            ? `J Passa · Tieni K + Frecce per mirare${canFly ? ' · Spazio/V Salta & Vola' : ' · Spazio/V Salta'} · E Magia`
+            : `J Cambia · K o F Scivolata${canFly ? ' · Spazio/V Salta & Vola' : ' · Spazio/V Salta'} · Shift Scatto`}
         </span>
       </div>
     </div>

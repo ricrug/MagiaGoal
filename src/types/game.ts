@@ -113,6 +113,12 @@ export interface RadarDot {
   isActive: boolean;
 }
 
+export interface RadarBonus {
+  x: number; // normalized -1..1
+  z: number; // normalized -1..1
+  color: string;
+}
+
 export interface LiveMatchHudState {
   playerScore: number;
   aiScore: number;
@@ -121,6 +127,7 @@ export interface LiveMatchHudState {
   aiMagicCharge: number;
   activeCharacterName: string;
   activePowerName: string;
+  activeBonusLabel: string | null;
   hasBall: boolean;
   isSliding: boolean;
   slideCooldownRatio: number;
@@ -134,4 +141,6 @@ export interface LiveMatchHudState {
   isPaused: boolean;
   radarPlayers: RadarDot[];
   radarBall: { x: number; z: number };
+  radarBonuses: RadarBonus[];
+  radarHazard: { x: number; z: number; color: string } | null;
 }
