@@ -1913,6 +1913,9 @@ export class MagiaSoccerEngine {
   }
 
   public setFlyHeld(held: boolean): void {
+    if (held && !this.input.flyHeld && !this.isPaused && !this.matchEnded && !this.goalPauseTimer) {
+      this.switchToNearestIfFar();
+    }
     const active = this.players[this.activePlayerIndex];
     if (held && !this.input.flyHeld && active) {
       if (
@@ -2052,7 +2055,6 @@ export class MagiaSoccerEngine {
       this.autoSwitchCooldown = Math.max(0, this.autoSwitchCooldown - dt);
     }
 
-    const activePlayer = this.players[this.activePlayerIndex];
     const doPass = this.input.passTrigger;
     const doShoot = this.input.shootTrigger;
     const doDash = this.input.dashTrigger;
@@ -2063,6 +2065,12 @@ export class MagiaSoccerEngine {
     this.input.dashTrigger = false;
     this.input.slideTrigger = false;
     this.input.magicTrigger = false;
+
+    if (doShoot || doDash || doSlide || doMagic) {
+      this.switchToNearestIfFar();
+    }
+
+    const activePlayer = this.players[this.activePlayerIndex];
 
     if (activePlayer && activePlayer.stunTimer <= 0) {
       if (doDash && activePlayer.dashCooldown <= 0 && activePlayer.slideTimer <= 0) {
@@ -2296,7 +2304,6 @@ export class MagiaSoccerEngine {
     this.updateFieldHazard(dt);
     this.updateBall(dt);
     this.updateFieldBonuses(dt);
-    this.checkAutoSwitchPlayer();
     this.updateParticles(dt);
   }
 
@@ -2612,14 +2619,14 @@ export class MagiaSoccerEngine {
     this.autoSwitchCooldown = 0.85;
   }
 
-  private checkAutoSwitchPlayer(): void {
+  private switchToNearestIfFar(): void {
     if (this.autoSwitchCooldown > 0 || this.goalPauseTimer > 0) return;
     const active = this.players[this.activePlayerIndex];
     if (!active || this.ballOwner === active) return;
     if (active.slideTimer > 0 || active.kickTimer > 0) return;
 
     const activeDist = Math.hypot(active.x - this.ballPos.x, active.z - this.ballPos.z);
-    if (activeDist <= 12.0) return;
+    if (activeDist <= 7.5) return;
 
     let bestIdx = -1;
     let bestDist = Infinity;
@@ -2635,12 +2642,11 @@ export class MagiaSoccerEngine {
 
     if (bestIdx === -1 || bestIdx === this.activePlayerIndex) return;
 
-    const margin = activeDist > 17.0 ? 1.2 : 2.8;
-    if (bestDist + margin < activeDist) {
+    if (bestDist + 1.5 < activeDist) {
       this.activePlayerIndex = bestIdx;
       this.input.shootHeld = false;
       this.shootChargeTime = 0;
-      this.autoSwitchCooldown = 0.75;
+      this.autoSwitchCooldown = 0.25;
     }
   }
 
