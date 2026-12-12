@@ -2,10 +2,15 @@ import { Play } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { CustomizationPanel } from './components/CustomizationPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { HomeLauncher } from './components/HomeLauncher';
 import { LandscapeGuard } from './components/LandscapeGuard';
 import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { MatchArenaView } from './components/MatchArenaView';
-import { MatchSetupPanel } from './components/MatchSetupPanel';
+import {
+  MatchSetupModal,
+  type SelectedGameMode,
+  type SetupModalStep,
+} from './components/MatchSetupModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TournamentChampionModal } from './components/TournamentChampionModal';
 import { TournamentPanel } from './components/TournamentPanel';
@@ -100,6 +105,9 @@ function MagiaGoalApp() {
   const [activeTournamentMatch, setActiveTournamentMatch] =
     useState<TournamentMatchContext | null>(null);
   const [showChampionModal, setShowChampionModal] = useState(false);
+  const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [setupModalStep, setSetupModalStep] = useState<SetupModalStep>('mode');
+  const [setupModalMode, setSetupModalMode] = useState<SelectedGameMode>('quick');
   const justWonTournamentRef = useRef(false);
 
   const updateConfig = useCallback((next: TeamCustomization) => {
@@ -116,38 +124,74 @@ function MagiaGoalApp() {
     }
   }, []);
 
+  const openSetupModal = useCallback(
+    (step: SetupModalStep = 'mode', initialMode: SelectedGameMode = 'quick') => {
+      setSetupModalStep(step);
+      setSetupModalMode(initialMode);
+      setSetupModalOpen(true);
+    },
+    [],
+  );
+
   const startQuickMatch = useCallback(() => {
+    setSetupModalOpen(false);
     setActiveTournamentMatch(null);
     justWonTournamentRef.current = false;
     void enterFullscreen();
     setMode('playing');
   }, []);
 
-  const startTournamentMatch = useCallback(() => {
-    const fixture = getPlayerCurrentFixture(tournament);
+  const launchTournamentFromState = useCallback((state: TournamentState) => {
+    const fixture = getPlayerCurrentFixture(state);
     if (!fixture) return;
-    const opponent = getOpponentForFixture(tournament, fixture);
+    const opponent = getOpponentForFixture(state, fixture);
     if (!opponent) return;
 
+    setSetupModalOpen(false);
     justWonTournamentRef.current = false;
     setActiveTournamentMatch({
-      round: tournament.currentRound,
-      roundLabel: ROUND_LABELS[tournament.currentRound],
-      intensityLabel: ROUND_INTENSITY_META[tournament.currentRound].label,
+      round: state.currentRound,
+      roundLabel: ROUND_LABELS[state.currentRound],
+      intensityLabel: ROUND_INTENSITY_META[state.currentRound].label,
       opponent,
       stadiumId: fixture.stadiumId,
       isKnockout: true,
     });
     void enterFullscreen();
     setMode('playing');
-  }, [tournament]);
+  }, []);
+
+  const startTournamentMatch = useCallback(() => {
+    launchTournamentFromState(tournament);
+  }, [launchTournamentFromState, tournament]);
 
   const handleResetTournament = useCallback(() => {
     const fresh = createTournament(config, tournament.championshipsWon);
     setTournament(fresh);
     saveTournament(fresh);
     setShowChampionModal(false);
+    return fresh;
   }, [config, tournament.championshipsWon]);
+
+  const handleModalStartTournament = useCallback(
+    (startFresh: boolean) => {
+      const targetState =
+        startFresh || tournament.status !== 'active' ? handleResetTournament() : tournament;
+      launchTournamentFromState(targetState);
+    },
+    [handleResetTournament, launchTournamentFromState, tournament],
+  );
+
+  const handleModalOpenBracket = useCallback(
+    (startFresh: boolean) => {
+      if (startFresh || tournament.status !== 'active') {
+        handleResetTournament();
+      }
+      setSetupModalOpen(false);
+      setActiveTab('tournament');
+    },
+    [handleResetTournament, tournament.status],
+  );
 
   const exitMatchToMenu = useCallback(() => {
     void exitFullscreen();
@@ -233,23 +277,23 @@ function MagiaGoalApp() {
 
   return (
     <div className="min-h-screen bg-[#080914] text-slate-100">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080914]/95">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-4 py-3.5 sm:px-6">
+      {/* Compact 3-Zone Top Bar Contract (respects 15% mobile landscape cap) */}
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#080914]/92 backdrop-blur-md">
+        <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
           {/* Zone 1: Single text wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('match')}
-            className="font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-xl"
+            className="font-display text-base font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-xl"
           >
             Magia Goal
           </button>
 
           {/* Zone 2: Clean single-line navigation links */}
-          <nav className="flex items-center gap-4 text-sm font-medium sm:gap-7">
+          <nav className="flex items-center gap-4 text-xs font-medium sm:gap-7 sm:text-sm">
             {(
               [
-                { id: 'match', label: 'Partita' },
+                { id: 'match', label: 'Home' },
                 { id: 'tournament', label: 'Torneo' },
                 { id: 'customize', label: 'Personalizza' },
                 { id: 'scores', label: 'Punteggi' },
@@ -259,7 +303,7 @@ function MagiaGoalApp() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`border-b-2 py-1 whitespace-nowrap shrink-0 transition-colors ${
+                className={`flex min-h-[44px] items-center border-b-2 whitespace-nowrap shrink-0 transition-colors ${
                   activeTab === item.id
                     ? 'border-pink-500 text-white'
                     : 'border-transparent text-slate-400 hover:text-slate-100'
@@ -271,70 +315,90 @@ function MagiaGoalApp() {
           </nav>
 
           {/* Zone 3: 1 primary action */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={
-                activeTab === 'tournament' && tournament.status === 'active'
-                  ? startTournamentMatch
-                  : startQuickMatch
-              }
-              className="flex h-10 items-center gap-2 rounded-xl bg-pink-600 px-4 text-xs font-semibold text-white hover:bg-pink-500 whitespace-nowrap shrink-0"
+              onClick={() => {
+                if (activeTab === 'tournament' && tournament.status === 'active') {
+                  startTournamentMatch();
+                } else {
+                  openSetupModal('mode', activeTab === 'tournament' ? 'tournament' : 'quick');
+                }
+              }}
+              className="flex h-10 items-center gap-1.5 rounded-xl bg-pink-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-pink-500 whitespace-nowrap shrink-0 sm:px-4"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
-              <span>{activeTab === 'tournament' ? 'Gioca Torneo' : 'Gioca Ora'}</span>
+              <span>{activeTab === 'tournament' ? 'Gioca Torneo' : 'Gioca'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-        {activeTab === 'match' && (
-          <MatchSetupPanel
+      {activeTab === 'match' ? (
+        <main>
+          <HomeLauncher
             config={config}
-            onChange={updateConfig}
-            onStartMatch={startQuickMatch}
-          />
-        )}
-
-        {activeTab === 'tournament' && (
-          <TournamentPanel
             tournament={tournament}
-            config={config}
-            onPlayNextMatch={startTournamentMatch}
-            onResetTournament={handleResetTournament}
-            onOpenChampionCelebration={() => setShowChampionModal(true)}
+            onOpenSetupModal={openSetupModal}
+            onQuickLaunch={startQuickMatch}
+            onOpenTournamentTab={() => setActiveTab('tournament')}
+            onOpenCustomizeTab={() => setActiveTab('customize')}
           />
-        )}
+        </main>
+      ) : (
+        <>
+          <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+            {activeTab === 'tournament' && (
+              <TournamentPanel
+                tournament={tournament}
+                config={config}
+                onPlayNextMatch={startTournamentMatch}
+                onResetTournament={handleResetTournament}
+                onOpenChampionCelebration={() => setShowChampionModal(true)}
+              />
+            )}
 
-        {activeTab === 'customize' && (
-          <CustomizationPanel config={config} onChange={updateConfig} />
-        )}
+            {activeTab === 'customize' && (
+              <CustomizationPanel config={config} onChange={updateConfig} />
+            )}
 
-        {activeTab === 'scores' && (
-          <LeaderboardPanel
-            localMatches={localMatches}
-            config={config}
-            onClearHistory={handleClearHistory}
-          />
-        )}
-      </main>
+            {activeTab === 'scores' && (
+              <LeaderboardPanel
+                localMatches={localMatches}
+                config={config}
+                onClearHistory={handleClearHistory}
+              />
+            )}
+          </main>
 
-      <footer className="border-t border-white/10 py-6 text-center text-xs text-slate-500">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6">
-          <span>Magia Goal · Un videogioco sviluppato da Emma</span>
-          {activeTab !== 'match' && (
-            <button
-              type="button"
-              onClick={startQuickMatch}
-              className="inline-flex items-center gap-1.5 font-semibold text-pink-400 hover:text-pink-300"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              Avvia Partita Rapida
-            </button>
-          )}
-        </div>
-      </footer>
+          <footer className="border-t border-white/10 py-5 text-center text-xs text-slate-500">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6">
+              <span>Magia Goal · Un videogioco sviluppato da Emma</span>
+              <button
+                type="button"
+                onClick={() => openSetupModal('mode', 'quick')}
+                className="inline-flex min-h-[40px] items-center gap-1.5 font-semibold text-pink-400 hover:text-pink-300"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Configura Partita
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
+
+      <MatchSetupModal
+        isOpen={setupModalOpen}
+        initialStep={setupModalStep}
+        initialMode={setupModalMode}
+        config={config}
+        tournament={tournament}
+        onChangeConfig={updateConfig}
+        onClose={() => setSetupModalOpen(false)}
+        onStartQuickMatch={startQuickMatch}
+        onStartTournamentMatch={handleModalStartTournament}
+        onOpenTournamentBracket={handleModalOpenBracket}
+      />
 
       {showChampionModal && (
         <TournamentChampionModal

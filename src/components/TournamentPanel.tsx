@@ -259,11 +259,14 @@ export function TournamentPanel({
               <img
                 src={nextStadium.previewImage}
                 alt={nextStadiumName}
+                referrerPolicy="no-referrer"
                 className="h-28 w-full object-cover sm:h-32"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#080914] via-[#080914]/35 to-transparent" />
               <div className="absolute inset-x-0 bottom-0 p-3">
-                <p className="text-[11px] font-medium text-amber-300">Stadio della Sfida</p>
+                <p className="text-[11px] font-medium text-amber-300">
+                  Stadio Casuale · Sorteggiato per questo turno
+                </p>
                 <p className="truncate font-display text-sm font-bold text-white">
                   {nextStadiumName}
                 </p>

@@ -248,6 +248,13 @@ function shuffleClubs<T>(arr: readonly T[]): T[] {
   return copy;
 }
 
+function pickRandomStadium(exclude?: StadiumId): StadiumId {
+  const pool = exclude
+    ? ROUND_STADIUMS.filter((id) => id !== exclude)
+    : ROUND_STADIUMS;
+  return pool[Math.floor(Math.random() * pool.length)] ?? ROUND_STADIUMS[0];
+}
+
 export function createTournament(
   config: TeamCustomization,
   championshipsWon = 0,
@@ -288,8 +295,12 @@ export function createTournament(
     teams[club.id] = club;
   }
 
-  // Build 15 knockout fixtures: 8 Ottavi (round 0), 4 Quarti (round 1), 2 Semifinali (round 2), 1 Finale (round 3)
+  // Build 15 knockout fixtures with genuinely randomized stadiums for every round & match
   const fixtures: TournamentFixture[] = [];
+  const round0Stadiums = shuffleClubs(ROUND_STADIUMS);
+  const round1Stadiums = shuffleClubs(ROUND_STADIUMS);
+  const round2Stadiums = shuffleClubs(ROUND_STADIUMS);
+  const finalStadium = pickRandomStadium(round2Stadiums[0]);
 
   // Round 0: Ottavi di Finale (16 teams -> 8 matches)
   for (let slot = 0; slot < 8; slot++) {
@@ -304,7 +315,7 @@ export function createTournament(
       homeScore: null,
       awayScore: null,
       winnerId: null,
-      stadiumId: away.stadiumId ?? ROUND_STADIUMS[slot % ROUND_STADIUMS.length],
+      stadiumId: round0Stadiums[slot % round0Stadiums.length],
     });
   }
 
@@ -319,7 +330,7 @@ export function createTournament(
       homeScore: null,
       awayScore: null,
       winnerId: null,
-      stadiumId: ROUND_STADIUMS[(slot + 2) % ROUND_STADIUMS.length],
+      stadiumId: round1Stadiums[slot % round1Stadiums.length],
     });
   }
 
@@ -334,11 +345,11 @@ export function createTournament(
       homeScore: null,
       awayScore: null,
       winnerId: null,
-      stadiumId: slot === 0 ? 'solaria' : 'pyromonte',
+      stadiumId: round2Stadiums[slot % round2Stadiums.length],
     });
   }
 
-  // Round 3: Finale (1 match in the grand floating sky arena)
+  // Round 3: Finale (1 match in a surprise random stadium)
   fixtures.push({
     id: 'r3_m0',
     round: 3,
@@ -348,7 +359,7 @@ export function createTournament(
     homeScore: null,
     awayScore: null,
     winnerId: null,
-    stadiumId: 'altea',
+    stadiumId: finalStadium,
   });
 
   return {
@@ -503,12 +514,9 @@ export function advanceTournamentAfterMatch(
         } else {
           targetFx.awayTeamId = fx.winnerId;
         }
-        // Set stadium for next round match to opponent's home stadium when interesting
-        if (nextRound < 3 && fx.winnerId !== PLAYER_TOURNAMENT_TEAM_ID) {
-          const winnerTeam = state.teams[fx.winnerId];
-          if (winnerTeam) {
-            targetFx.stadiumId = winnerTeam.stadiumId;
-          }
+        // Assign a fresh random stadium distinct from the one just played
+        if (fx.id === activeFixture.id) {
+          targetFx.stadiumId = pickRandomStadium(activeFixture.stadiumId);
         }
       }
     }
