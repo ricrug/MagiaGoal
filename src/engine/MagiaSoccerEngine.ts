@@ -116,26 +116,31 @@ function detectSoftwareWebGL(): boolean {
 function createRealisticPitchTextures(
   stadium: StadiumDef,
   maxAnisotropy: number,
+  lowPower: boolean,
 ): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
-  const w = 2048;
-  const h = 1024;
+  const w = lowPower ? 1024 : 2048;
+  const h = lowPower ? 512 : 1024;
+  const vW = 2048;
+  const vH = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(w / vW, h / vH);
 
   // Mowed grass stripes
   const stripes = 18;
-  const sw = w / stripes;
+  const sw = vW / stripes;
   for (let i = 0; i < stripes; i++) {
     ctx.fillStyle = i % 2 === 0 ? stadium.turfPrimary : stadium.turfSecondary;
-    ctx.fillRect(i * sw, 0, sw + 1, h);
+    ctx.fillRect(i * sw, 0, sw + 1, vH);
   }
 
   // Subtle organic grass variation & penalty box wear
-  for (let i = 0; i < 6500; i++) {
-    const rx = Math.random() * w;
-    const ry = Math.random() * h;
+  const speckleCount = lowPower ? 1600 : 6500;
+  for (let i = 0; i < speckleCount; i++) {
+    const rx = Math.random() * vW;
+    const ry = Math.random() * vH;
     ctx.fillStyle =
       i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.045)';
     ctx.fillRect(rx, ry, 3, 2);
@@ -145,47 +150,49 @@ function createRealisticPitchTextures(
   const pad = 42;
   ctx.strokeStyle = stadium.lineColor;
   ctx.lineWidth = 8;
-  ctx.shadowColor = stadium.lineColor;
-  ctx.shadowBlur = 8;
-  ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
+  if (!lowPower) {
+    ctx.shadowColor = stadium.lineColor;
+    ctx.shadowBlur = 8;
+  }
+  ctx.strokeRect(pad, pad, vW - pad * 2, vH - pad * 2);
 
   // Halfway line & center circle
   ctx.beginPath();
-  ctx.moveTo(w / 2, pad);
-  ctx.lineTo(w / 2, h - pad);
+  ctx.moveTo(vW / 2, pad);
+  ctx.lineTo(vW / 2, vH - pad);
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.arc(w / 2, h / 2, 132, 0, Math.PI * 2);
+  ctx.arc(vW / 2, vH / 2, 132, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.fillStyle = stadium.lineColor;
   ctx.beginPath();
-  ctx.arc(w / 2, h / 2, 11, 0, Math.PI * 2);
+  ctx.arc(vW / 2, vH / 2, 11, 0, Math.PI * 2);
   ctx.fill();
 
   // Penalty areas & goal boxes
   const boxW = 240;
   const boxH = 440;
-  ctx.strokeRect(pad, h / 2 - boxH / 2, boxW, boxH);
-  ctx.strokeRect(w - pad - boxW, h / 2 - boxH / 2, boxW, boxH);
+  ctx.strokeRect(pad, vH / 2 - boxH / 2, boxW, boxH);
+  ctx.strokeRect(vW - pad - boxW, vH / 2 - boxH / 2, boxW, boxH);
 
   const goalBoxW = 92;
   const goalBoxH = 220;
-  ctx.strokeRect(pad, h / 2 - goalBoxH / 2, goalBoxW, goalBoxH);
-  ctx.strokeRect(w - pad - goalBoxW, h / 2 - goalBoxH / 2, goalBoxW, goalBoxH);
+  ctx.strokeRect(pad, vH / 2 - goalBoxH / 2, goalBoxW, goalBoxH);
+  ctx.strokeRect(vW - pad - goalBoxW, vH / 2 - goalBoxH / 2, goalBoxW, goalBoxH);
 
   // Penalty spots & arcs
   ctx.beginPath();
-  ctx.arc(pad + 170, h / 2, 8, 0, Math.PI * 2);
-  ctx.arc(w - pad - 170, h / 2, 8, 0, Math.PI * 2);
+  ctx.arc(pad + 170, vH / 2, 8, 0, Math.PI * 2);
+  ctx.arc(vW - pad - 170, vH / 2, 8, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.beginPath();
-  ctx.arc(pad + 170, h / 2, 115, -0.62, 0.62);
+  ctx.arc(pad + 170, vH / 2, 115, -0.62, 0.62);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(w - pad - 170, h / 2, 115, Math.PI - 0.62, Math.PI + 0.62);
+  ctx.arc(vW - pad - 170, vH / 2, 115, Math.PI - 0.62, Math.PI + 0.62);
   ctx.stroke();
 
   // Corner arcs
@@ -194,18 +201,18 @@ function createRealisticPitchTextures(
   ctx.arc(pad, pad, cr, 0, Math.PI / 2);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(w - pad, pad, cr, Math.PI / 2, Math.PI);
+  ctx.arc(vW - pad, pad, cr, Math.PI / 2, Math.PI);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(pad, h - pad, cr, -Math.PI / 2, 0);
+  ctx.arc(pad, vH - pad, cr, -Math.PI / 2, 0);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(w - pad, h - pad, cr, Math.PI, Math.PI * 1.5);
+  ctx.arc(vW - pad, vH - pad, cr, Math.PI, Math.PI * 1.5);
   ctx.stroke();
 
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = Math.min(8, maxAnisotropy);
+  map.anisotropy = lowPower ? Math.min(2, maxAnisotropy) : Math.min(8, maxAnisotropy);
   map.needsUpdate = true;
 
   // Grass bump map
@@ -258,35 +265,43 @@ function createNetTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createBallTextures(skin: BallSkin): {
+function createBallTextures(
+  skin: BallSkin,
+  lowPower: boolean,
+): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
-  const size = 512;
+  const size = lowPower ? 256 : 512;
+  const vSize = 512;
+  const scale = size / vSize;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+
   const bCanvas = document.createElement('canvas');
   bCanvas.width = size;
   bCanvas.height = size;
   const bCtx = bCanvas.getContext('2d')!;
+  bCtx.scale(scale, scale);
 
   const skinDef = BALL_SKINS.find((b) => b.id === skin) ?? BALL_SKINS[0];
 
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, vSize, vSize);
   bCtx.fillStyle = '#d0d0d0';
-  bCtx.fillRect(0, 0, size, size);
+  bCtx.fillRect(0, 0, vSize, vSize);
 
-  const grad = ctx.createLinearGradient(0, 0, size, size);
+  const grad = ctx.createLinearGradient(0, 0, vSize, vSize);
   grad.addColorStop(0, skinDef.color);
   grad.addColorStop(1, skinDef.glow);
 
   const cols = 8;
   const rows = 4;
-  const cw = size / cols;
-  const ch = size / rows;
+  const cw = vSize / cols;
+  const ch = vSize / rows;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const px = c * cw + cw * 0.5;
@@ -372,6 +387,8 @@ export class MagiaSoccerEngine {
   private onMatchEnd: (stats: MatchStats) => void;
 
   private isSoftwareGl: boolean;
+  private isTouchDevice: boolean;
+  private isLowPowerMode: boolean;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -406,8 +423,12 @@ export class MagiaSoccerEngine {
 
   private trajectoryDots!: THREE.InstancedMesh;
   private trajectoryTargetRing!: THREE.Mesh;
+  private trajectoryWasVisible = false;
   private shootChargeTime = 0;
   private shotVelScratch = { x: 0, y: 0, z: 0 };
+  private perfFrameCount = 0;
+  private perfFrameTimeAcc = 0;
+  private perfScaledDown = false;
 
   private input: EngineInputState = {
     moveX: 0,
@@ -462,17 +483,25 @@ export class MagiaSoccerEngine {
     this.timeRemaining = config.durationSec;
 
     this.isSoftwareGl = detectSoftwareWebGL();
+    this.isTouchDevice =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)')?.matches || navigator.maxTouchPoints > 0);
+    this.isLowPowerMode = this.isSoftwareGl || this.isTouchDevice;
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isLowPowerMode,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
-    );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    const targetDpr = this.isSoftwareGl
+      ? 1
+      : this.isTouchDevice
+      ? Math.min(window.devicePixelRatio || 1, 1.25)
+      : Math.min(window.devicePixelRatio || 1, 1.75);
+    this.renderer.setPixelRatio(targetDpr);
+    this.renderer.shadowMap.enabled = !this.isLowPowerMode;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const width = Math.max(1, container.clientWidth);
@@ -487,11 +516,13 @@ export class MagiaSoccerEngine {
     this.scene.background = new THREE.Color(this.stadium.skyTop);
     this.scene.fog = new THREE.FogExp2(this.stadium.skyHorizon, 0.0062);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = envTex;
-    this.disposableTexs.push(envTex);
-    pmrem.dispose();
+    if (!this.isLowPowerMode) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = envTex;
+      this.disposableTexs.push(envTex);
+      pmrem.dispose();
+    }
 
     const aspect = width / height;
     this.camera = new THREE.PerspectiveCamera(34, aspect, 0.5, 280);
@@ -522,13 +553,17 @@ export class MagiaSoccerEngine {
   }
 
   private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xe0e7ff, 0x1e293b, 0.85);
+    const hemi = new THREE.HemisphereLight(
+      0xe0e7ff,
+      0x1e293b,
+      this.isLowPowerMode ? 1.18 : 0.85,
+    );
     this.scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.65);
+    const keyLight = new THREE.DirectionalLight(0xfffbeb, this.isLowPowerMode ? 1.75 : 1.65);
     keyLight.position.set(22, 36, 24);
-    keyLight.castShadow = !this.isSoftwareGl;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.castShadow = !this.isLowPowerMode;
+    keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 6;
     keyLight.shadow.camera.far = 110;
     keyLight.shadow.camera.left = -38;
@@ -539,7 +574,10 @@ export class MagiaSoccerEngine {
     keyLight.shadow.normalBias = 0.02;
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(this.stadium.rimLightColor, 0.82);
+    const rimLight = new THREE.DirectionalLight(
+      this.stadium.rimLightColor,
+      this.isLowPowerMode ? 0.95 : 0.82,
+    );
     rimLight.position.set(-24, 18, -26);
     this.scene.add(rimLight);
   }
@@ -563,7 +601,11 @@ export class MagiaSoccerEngine {
     const stadiumGroup = new THREE.Group();
 
     // 1. Realistic 60x32 grass turf with bump map
-    const pitchTextures = createRealisticPitchTextures(this.stadium, maxAniso);
+    const pitchTextures = createRealisticPitchTextures(
+      this.stadium,
+      maxAniso,
+      this.isLowPowerMode,
+    );
     this.trackTex(pitchTextures.map);
     this.trackTex(pitchTextures.bumpMap);
 
@@ -573,7 +615,7 @@ export class MagiaSoccerEngine {
     const pitchMat = this.trackMat(
       new THREE.MeshStandardMaterial({
         map: pitchTextures.map,
-        bumpMap: pitchTextures.bumpMap,
+        bumpMap: this.isLowPowerMode ? undefined : pitchTextures.bumpMap,
         bumpScale: 0.055,
         roughness: 0.86,
         metalness: 0.02,
@@ -581,7 +623,7 @@ export class MagiaSoccerEngine {
     );
     const pitchMesh = new THREE.Mesh(pitchGeo, pitchMat);
     pitchMesh.position.y = -0.3;
-    pitchMesh.receiveShadow = !this.isSoftwareGl;
+    pitchMesh.receiveShadow = !this.isLowPowerMode;
     stadiumGroup.add(pitchMesh);
 
     // 2. Sculpted Floating Stone Platform & Terraced Stadium Stands
@@ -600,14 +642,22 @@ export class MagiaSoccerEngine {
       }),
     );
     const crystalMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: this.stadium.crystalColor,
-        emissive: this.stadium.crystalColor,
-        emissiveIntensity: 0.45,
-        roughness: 0.15,
-        metalness: 0.18,
-        clearcoat: 1.0,
-      }),
+      this.isLowPowerMode
+        ? new THREE.MeshStandardMaterial({
+            color: this.stadium.crystalColor,
+            emissive: this.stadium.crystalColor,
+            emissiveIntensity: 0.5,
+            roughness: 0.2,
+            metalness: 0.2,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: this.stadium.crystalColor,
+            emissive: this.stadium.crystalColor,
+            emissiveIntensity: 0.45,
+            roughness: 0.15,
+            metalness: 0.18,
+            clearcoat: 1.0,
+          }),
     );
 
     // Tapered floating rock underside
@@ -708,14 +758,23 @@ export class MagiaSoccerEngine {
 
     // Low perimeter arcade energy rails (ball rebounds cleanly inside the large pitch)
     const wallMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: this.stadium.crystalColor,
-        emissive: this.stadium.crystalColor,
-        emissiveIntensity: 0.32,
-        transparent: true,
-        opacity: 0.42,
-        roughness: 0.18,
-      }),
+      this.isLowPowerMode
+        ? new THREE.MeshStandardMaterial({
+            color: this.stadium.crystalColor,
+            emissive: this.stadium.crystalColor,
+            emissiveIntensity: 0.35,
+            transparent: true,
+            opacity: 0.42,
+            roughness: 0.22,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: this.stadium.crystalColor,
+            emissive: this.stadium.crystalColor,
+            emissiveIntensity: 0.32,
+            transparent: true,
+            opacity: 0.42,
+            roughness: 0.18,
+          }),
     );
     const railH = 0.65;
     const northWallGeo = this.trackGeo(new THREE.BoxGeometry(PITCH_HALF_W * 2 + 0.5, railH, 0.28));
@@ -819,12 +878,18 @@ export class MagiaSoccerEngine {
     goalGroup.position.set(xPos, 0, 0);
 
     const postMat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        color: '#f8fafc',
-        metalness: 0.82,
-        roughness: 0.2,
-        clearcoat: 0.8,
-      }),
+      this.isLowPowerMode
+        ? new THREE.MeshStandardMaterial({
+            color: '#f8fafc',
+            metalness: 0.78,
+            roughness: 0.25,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: '#f8fafc',
+            metalness: 0.82,
+            roughness: 0.2,
+            clearcoat: 0.8,
+          }),
     );
     const netMat = this.trackMat(
       new THREE.MeshStandardMaterial({
@@ -838,15 +903,17 @@ export class MagiaSoccerEngine {
       }),
     );
 
-    const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.13, 0.13, GOAL_HEIGHT, 12));
+    const postGeo = this.trackGeo(
+      new THREE.CylinderGeometry(0.13, 0.13, GOAL_HEIGHT, this.isLowPowerMode ? 8 : 12),
+    );
     const leftPost = new THREE.Mesh(postGeo, postMat);
     leftPost.position.set(0, GOAL_HEIGHT / 2, -GOAL_HALF_W);
-    leftPost.castShadow = !this.isSoftwareGl;
+    leftPost.castShadow = !this.isLowPowerMode;
     goalGroup.add(leftPost);
 
     const rightPost = new THREE.Mesh(postGeo, postMat);
     rightPost.position.set(0, GOAL_HEIGHT / 2, GOAL_HALF_W);
-    rightPost.castShadow = !this.isSoftwareGl;
+    rightPost.castShadow = !this.isLowPowerMode;
     goalGroup.add(rightPost);
 
     const barGeo = this.trackGeo(
@@ -901,26 +968,40 @@ export class MagiaSoccerEngine {
 
   private buildBall(): void {
     this.ballGroup = new THREE.Group();
-    const { map, bumpMap } = createBallTextures(this.config.ballSkin);
+    const { map, bumpMap } = createBallTextures(this.config.ballSkin, this.isLowPowerMode);
     this.trackTex(map);
     this.trackTex(bumpMap);
     const skinDef = BALL_SKINS.find((b) => b.id === this.config.ballSkin) ?? BALL_SKINS[0];
 
-    const geo = this.trackGeo(new THREE.SphereGeometry(BALL_RADIUS, 28, 22));
+    const geo = this.trackGeo(
+      new THREE.SphereGeometry(
+        BALL_RADIUS,
+        this.isLowPowerMode ? 18 : 28,
+        this.isLowPowerMode ? 14 : 22,
+      ),
+    );
     const mat = this.trackMat(
-      new THREE.MeshPhysicalMaterial({
-        map,
-        bumpMap,
-        bumpScale: 0.035,
-        roughness: 0.34,
-        metalness: 0.08,
-        clearcoat: 0.45,
-        emissive: skinDef.glow,
-        emissiveIntensity: 0.1,
-      }),
+      this.isLowPowerMode
+        ? new THREE.MeshStandardMaterial({
+            map,
+            roughness: 0.34,
+            metalness: 0.08,
+            emissive: skinDef.glow,
+            emissiveIntensity: 0.14,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            map,
+            bumpMap,
+            bumpScale: 0.035,
+            roughness: 0.34,
+            metalness: 0.08,
+            clearcoat: 0.45,
+            emissive: skinDef.glow,
+            emissiveIntensity: 0.1,
+          }),
     );
     this.ballMesh = new THREE.Mesh(geo, mat);
-    this.ballMesh.castShadow = !this.isSoftwareGl;
+    this.ballMesh.castShadow = !this.isLowPowerMode;
     this.ballGroup.add(this.ballMesh);
     this.scene.add(this.ballGroup);
 
@@ -1111,7 +1192,7 @@ export class MagiaSoccerEngine {
         this.config.kitPrimary,
         this.config.kitSecondary,
         this.config.wingStyle,
-        this.isSoftwareGl,
+        this.isLowPowerMode,
         this.sharedCharAssets,
         shadowTex,
         playerRingTex,
@@ -1171,7 +1252,7 @@ export class MagiaSoccerEngine {
         aiKitPrimary,
         aiKitSecondary,
         def.faction === 'witches' ? 'shadow' : 'iridescent',
-        this.isSoftwareGl,
+        this.isLowPowerMode,
         this.sharedCharAssets,
         shadowTex,
         aiRingTex,
@@ -2268,6 +2349,7 @@ export class MagiaSoccerEngine {
       this.particleInstanced.setColorAt(i, slot.color);
     }
 
+    this.particleInstanced.visible = anyChanged;
     if (anyChanged) {
       this.particleInstanced.instanceMatrix.needsUpdate = true;
       if (this.particleInstanced.instanceColor) {
@@ -2448,17 +2530,15 @@ export class MagiaSoccerEngine {
       !this.matchEnded;
 
     if (!show) {
-      _vec3A.set(0, -50, 0);
-      _quat.identity();
-      _scaleVec.set(0, 0, 0);
-      _mat4.compose(_vec3A, _quat, _scaleVec);
-      for (let i = 0; i < TRAJECTORY_DOT_COUNT; i++) {
-        this.trajectoryDots.setMatrixAt(i, _mat4);
+      if (this.trajectoryWasVisible) {
+        this.trajectoryDots.visible = false;
+        this.trajectoryTargetRing.visible = false;
+        this.trajectoryWasVisible = false;
       }
-      this.trajectoryDots.instanceMatrix.needsUpdate = true;
-      this.trajectoryTargetRing.visible = false;
       return;
     }
+    this.trajectoryDots.visible = true;
+    this.trajectoryWasVisible = true;
 
     const chargeRatio = Math.min(1, this.shootChargeTime / 0.85);
     const powerFactor = 0.92 + chargeRatio * 0.42;
@@ -2592,12 +2672,30 @@ export class MagiaSoccerEngine {
       const dt = Math.min(0.05, rawDt);
       const elapsed = this.clock.elapsedTime;
 
+      // Adaptive performance guard: step down DPR/shadows if frame times stay sluggish on tablet
+      if (!this.isSoftwareGl && !this.perfScaledDown && !this.isPaused && rawDt > 0 && rawDt < 0.25) {
+        this.perfFrameCount++;
+        this.perfFrameTimeAcc += rawDt;
+        if (this.perfFrameCount >= 40) {
+          const avg = this.perfFrameTimeAcc / this.perfFrameCount;
+          this.perfFrameCount = 0;
+          this.perfFrameTimeAcc = 0;
+          if (avg > 0.028) {
+            this.perfScaledDown = true;
+            this.renderer.setPixelRatio(1);
+            if (this.renderer.shadowMap.enabled) {
+              this.renderer.shadowMap.enabled = false;
+            }
+          }
+        }
+      }
+
       this.stepSimulation(dt);
       this.updateVisuals(dt, elapsed);
       this.updateCameraTransform(dt);
 
       this.hudSyncTimer += dt;
-      if (this.hudSyncTimer >= 0.08) {
+      if (this.hudSyncTimer >= 0.12) {
         this.hudSyncTimer = 0;
         this.emitHud();
       }

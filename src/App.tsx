@@ -9,6 +9,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { DEFAULT_CUSTOMIZATION, sanitizeTeamCustomization } from './data/gameData';
 import type { MatchRecord, MatchStats, TeamCustomization } from './types/game';
 import { computeMatchPoints } from './utils/scoring';
+import { enterFullscreen } from './utils/fullscreen';
 
 type ActiveTab = 'match' | 'customize' | 'scores';
 
@@ -50,6 +51,11 @@ function MagiaGoalApp() {
     } catch {
       // ignore storage quota
     }
+  }, []);
+
+  const startMatch = useCallback(() => {
+    void enterFullscreen();
+    setMode('playing');
   }, []);
 
   const handleMatchCompleted = (stats: MatchStats) => {
@@ -139,7 +145,7 @@ function MagiaGoalApp() {
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => setMode('playing')}
+              onClick={startMatch}
               className="flex h-10 items-center gap-2 rounded-xl bg-pink-600 px-4 text-xs font-semibold text-white hover:bg-pink-500 whitespace-nowrap shrink-0"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
@@ -154,7 +160,7 @@ function MagiaGoalApp() {
           <MatchSetupPanel
             config={config}
             onChange={updateConfig}
-            onStartMatch={() => setMode('playing')}
+            onStartMatch={startMatch}
           />
         )}
 
@@ -177,7 +183,7 @@ function MagiaGoalApp() {
           {activeTab !== 'match' && (
             <button
               type="button"
-              onClick={() => setMode('playing')}
+              onClick={startMatch}
               className="inline-flex items-center gap-1.5 font-semibold text-pink-400 hover:text-pink-300"
             >
               <Play className="h-3.5 w-3.5 fill-current" />

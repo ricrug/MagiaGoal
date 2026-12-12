@@ -52,27 +52,30 @@ export function createSharedCharacterAssets(maxAnisotropy: number): SharedCharac
   };
 }
 
-function createRealisticFaceTexture(char: CharacterDef): THREE.CanvasTexture {
-  const size = 512;
+function createRealisticFaceTexture(char: CharacterDef, lowPower: boolean): THREE.CanvasTexture {
+  const size = lowPower ? 256 : 512;
+  const scale = size / 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+  const vSize = 512;
 
   // Base skin tone
   ctx.fillStyle = char.skinColor;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, vSize, vSize);
 
   // Soft volumetric cheek & forehead shading (face front sits around u=0.5, v=0.5)
-  const cx = size * 0.5;
-  const cy = size * 0.52;
+  const cx = vSize * 0.5;
+  const cy = vSize * 0.52;
 
   // Forehead highlight
   const fGrad = ctx.createRadialGradient(cx, cy - 58, 10, cx, cy - 45, 95);
   fGrad.addColorStop(0, 'rgba(255,255,255,0.22)');
   fGrad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = fGrad;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, vSize, vSize);
 
   // Rosy natural cheek blush
   for (const dir of [-1, 1]) {
@@ -176,8 +179,12 @@ function createRealisticFaceTexture(char: CharacterDef): THREE.CanvasTexture {
   return tex;
 }
 
-function createWingTexture(char: CharacterDef, wingStyle: WingStyle): THREE.CanvasTexture {
-  const size = 256;
+function createWingTexture(
+  char: CharacterDef,
+  wingStyle: WingStyle,
+  lowPower: boolean,
+): THREE.CanvasTexture {
+  const size = lowPower ? 128 : 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -195,8 +202,8 @@ function createWingTexture(char: CharacterDef, wingStyle: WingStyle): THREE.Canv
   ctx.lineWidth = wingStyle === 'crystal' ? 3 : 2;
   for (let i = 0; i < 6; i++) {
     ctx.beginPath();
-    ctx.moveTo(10, size * 0.5);
-    ctx.quadraticCurveTo(size * 0.45, i * 42, size - 12, i * 46);
+    ctx.moveTo(10 * (size / 256), size * 0.5);
+    ctx.quadraticCurveTo(size * 0.45, i * 42 * (size / 256), size - 12 * (size / 256), i * 46 * (size / 256));
     ctx.stroke();
   }
 
@@ -206,7 +213,11 @@ function createWingTexture(char: CharacterDef, wingStyle: WingStyle): THREE.Canv
   return tex;
 }
 
-function createWingGeometry(wingStyle: WingStyle, faction: CharacterDef['faction']): THREE.ExtrudeGeometry {
+function createWingGeometry(
+  wingStyle: WingStyle,
+  faction: CharacterDef['faction'],
+  lowPower: boolean,
+): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
   if (wingStyle === 'shadow' || (faction === 'witches' && wingStyle === 'crystal')) {
     shape.moveTo(0, 0);
@@ -224,7 +235,8 @@ function createWingGeometry(wingStyle: WingStyle, faction: CharacterDef['faction
 
   return new THREE.ExtrudeGeometry(shape, {
     depth: 0.018,
-    bevelEnabled: true,
+    curveSegments: lowPower ? 5 : 10,
+    bevelEnabled: !lowPower,
     bevelThickness: 0.008,
     bevelSize: 0.008,
     bevelSegments: 2,
@@ -236,7 +248,7 @@ export function buildHyperRealisticCharacter(
   kitPrimary: string,
   kitSecondary: string,
   wingStyle: WingStyle,
-  isSoftwareGl: boolean,
+  lowPowerMode: boolean,
   sharedAssets: SharedCharacterAssets,
   shadowTex: THREE.Texture,
   ringTex: THREE.Texture,
@@ -248,60 +260,93 @@ export function buildHyperRealisticCharacter(
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
-  const castShadow = !isSoftwareGl;
+  const castShadow = !lowPowerMode;
+  const latheSegs = lowPowerMode ? 10 : 16;
+  const sphereSegsW = lowPowerMode ? 14 : 24;
+  const sphereSegsH = lowPowerMode ? 10 : 20;
 
-  // Materials
+  // Materials (standard PBR on lowPowerMode tablets to avoid heavy physical shader passes)
   const skinMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: char.skinColor,
-      roughness: 0.5,
-      metalness: 0.0,
-      clearcoat: 0.08,
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          color: char.skinColor,
+          roughness: 0.52,
+          metalness: 0.0,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: char.skinColor,
+          roughness: 0.5,
+          metalness: 0.0,
+          clearcoat: 0.08,
+        }),
   );
 
-  const faceTex = trackTex(createRealisticFaceTexture(char));
+  const faceTex = trackTex(createRealisticFaceTexture(char, lowPowerMode));
   const headMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      map: faceTex,
-      roughness: 0.46,
-      metalness: 0.0,
-      clearcoat: 0.1,
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          map: faceTex,
+          roughness: 0.48,
+          metalness: 0.0,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: faceTex,
+          roughness: 0.46,
+          metalness: 0.0,
+          clearcoat: 0.1,
+        }),
   );
 
   const jerseyMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: kitPrimary,
-      bumpMap: sharedAssets.fabricBump,
-      bumpScale: 0.015,
-      roughness: 0.56,
-      metalness: 0.04,
-      sheen: 0.75,
-      sheenRoughness: 0.45,
-      sheenColor: new THREE.Color(kitSecondary),
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          color: kitPrimary,
+          roughness: 0.56,
+          metalness: 0.06,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: kitPrimary,
+          bumpMap: sharedAssets.fabricBump,
+          bumpScale: 0.015,
+          roughness: 0.56,
+          metalness: 0.04,
+          sheen: 0.75,
+          sheenRoughness: 0.45,
+          sheenColor: new THREE.Color(kitSecondary),
+        }),
   );
 
   const secondaryMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: kitSecondary,
-      bumpMap: sharedAssets.fabricBump,
-      bumpScale: 0.012,
-      roughness: 0.44,
-      metalness: 0.12,
-      sheen: 0.65,
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          color: kitSecondary,
+          roughness: 0.46,
+          metalness: 0.12,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: kitSecondary,
+          bumpMap: sharedAssets.fabricBump,
+          bumpScale: 0.012,
+          roughness: 0.44,
+          metalness: 0.12,
+          sheen: 0.65,
+        }),
   );
 
   const hairMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: char.hairColor,
-      roughness: 0.34,
-      metalness: 0.08,
-      clearcoat: 0.32,
-      clearcoatRoughness: 0.25,
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          color: char.hairColor,
+          roughness: 0.36,
+          metalness: 0.08,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: char.hairColor,
+          roughness: 0.34,
+          metalness: 0.08,
+          clearcoat: 0.32,
+          clearcoatRoughness: 0.25,
+        }),
   );
 
   const metalAccentMat = trackMat(
@@ -315,29 +360,47 @@ export function buildHyperRealisticCharacter(
   );
 
   const bootMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: kitPrimary,
-      roughness: 0.28,
-      metalness: 0.22,
-      clearcoat: 0.65,
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          color: kitPrimary,
+          roughness: 0.32,
+          metalness: 0.22,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: kitPrimary,
+          roughness: 0.28,
+          metalness: 0.22,
+          clearcoat: 0.65,
+        }),
   );
 
-  const wingTex = trackTex(createWingTexture(char, wingStyle));
+  const wingTex = trackTex(createWingTexture(char, wingStyle, lowPowerMode));
   const wingMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      map: wingTex,
-      color: '#ffffff',
-      emissive: char.wingColor,
-      emissiveIntensity: 0.28,
-      roughness: 0.14,
-      metalness: 0.05,
-      iridescence: 1.0,
-      clearcoat: 1.0,
-      transparent: true,
-      opacity: 0.86,
-      side: THREE.DoubleSide,
-    }),
+    lowPowerMode
+      ? new THREE.MeshStandardMaterial({
+          map: wingTex,
+          color: '#ffffff',
+          emissive: char.wingColor,
+          emissiveIntensity: 0.34,
+          roughness: 0.22,
+          metalness: 0.08,
+          transparent: true,
+          opacity: 0.86,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          map: wingTex,
+          color: '#ffffff',
+          emissive: char.wingColor,
+          emissiveIntensity: 0.28,
+          roughness: 0.14,
+          metalness: 0.05,
+          iridescence: 1.0,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.86,
+          side: THREE.DoubleSide,
+        }),
   );
 
   // 1. Contoured Pelvis / Skirt / Shorts
@@ -349,7 +412,7 @@ export function buildHyperRealisticCharacter(
         new THREE.Vector2(0.2, 0.16),
         new THREE.Vector2(0.16, 0.22),
       ],
-      16,
+      latheSegs,
     ),
   );
   const hipMesh = new THREE.Mesh(hipGeo, secondaryMat);
@@ -378,7 +441,7 @@ export function buildHyperRealisticCharacter(
         new THREE.Vector2(0.13, 0.5),
         new THREE.Vector2(0.07, 0.54),
       ],
-      16,
+      latheSegs,
     ),
   );
   const torsoMesh = new THREE.Mesh(torsoGeo, jerseyMat);
@@ -397,12 +460,12 @@ export function buildHyperRealisticCharacter(
   headGroup.position.set(0, 0.56, 0);
   torso.add(headGroup);
 
-  const neckGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.07, 0.14, 12));
+  const neckGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.07, 0.14, lowPowerMode ? 8 : 12));
   const neckMesh = new THREE.Mesh(neckGeo, skinMat);
   neckMesh.position.y = 0.04;
   headGroup.add(neckMesh);
 
-  const headGeo = trackGeo(new THREE.SphereGeometry(0.2, 24, 20));
+  const headGeo = trackGeo(new THREE.SphereGeometry(0.2, sphereSegsW, sphereSegsH));
   const headMesh = new THREE.Mesh(headGeo, headMat);
   headMesh.position.y = 0.24;
   headMesh.scale.set(0.95, 1.07, 0.98);
@@ -412,7 +475,9 @@ export function buildHyperRealisticCharacter(
   headGroup.add(headMesh);
 
   // Hair cap
-  const hairCapGeo = trackGeo(new THREE.SphereGeometry(0.214, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.58));
+  const hairCapGeo = trackGeo(
+    new THREE.SphereGeometry(0.214, lowPowerMode ? 12 : 20, lowPowerMode ? 10 : 16, 0, Math.PI * 2, 0, Math.PI * 0.58),
+  );
   const hairCap = new THREE.Mesh(hairCapGeo, hairMat);
   hairCap.position.y = 0.255;
   hairCap.rotation.x = -0.22;
@@ -550,7 +615,7 @@ export function buildHyperRealisticCharacter(
   bodyPivot.add(rightLeg.hip);
 
   // 6. Iridescent 3D Wings
-  const wingGeo = trackGeo(createWingGeometry(wingStyle, char.faction));
+  const wingGeo = trackGeo(createWingGeometry(wingStyle, char.faction, lowPowerMode));
   const wingL = new THREE.Group();
   wingL.position.set(-0.08, 0.36, -0.14);
   const wingLMesh = new THREE.Mesh(wingGeo, wingMat);
