@@ -14,6 +14,8 @@ import {
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { TournamentChampionModal } from './components/TournamentChampionModal';
 import { TournamentPanel } from './components/TournamentPanel';
+import { UpdatePromptBanner } from './components/UpdatePromptBanner';
+import { useAppUpdateCheck } from './hooks/useAppUpdateCheck';
 import {
   DEFAULT_CUSTOMIZATION,
   getFactionDisplayName,
@@ -109,6 +111,9 @@ function MagiaGoalApp() {
   const [setupModalStep, setSetupModalStep] = useState<SetupModalStep>('mode');
   const [setupModalMode, setSetupModalMode] = useState<SelectedGameMode>('quick');
   const justWonTournamentRef = useRef(false);
+  const { updateAvailable, isReloading, applyUpdate, dismissUpdate } = useAppUpdateCheck({
+    isMatchInProgress: mode === 'playing',
+  });
 
   const updateConfig = useCallback((next: TeamCustomization) => {
     setConfig(next);
@@ -394,6 +399,15 @@ function MagiaGoalApp() {
           onCloseToBracket={() => setShowChampionModal(false)}
         />
       )}
+
+      <UpdatePromptBanner
+        visible={updateAvailable}
+        isReloading={isReloading}
+        onReload={() => {
+          void applyUpdate();
+        }}
+        onDismiss={dismissUpdate}
+      />
 
       <OfflineIndicator />
     </div>

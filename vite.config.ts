@@ -8,13 +8,17 @@ import {VitePWA} from 'vite-plugin-pwa';
 export default defineConfig(() => {
   const repoName = process.env.GITHUB_REPOSITORY_NAME || 'MagiaGoal';
   const base = process.env.GITHUB_PAGES === 'true' ? `/${repoName}/` : '/';
+  const buildVersion = process.env.APP_BUILD_VERSION || String(Date.now());
   return {
     base,
+    define: {
+      __APP_BUILD_VERSION__: JSON.stringify(buildVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -59,6 +63,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
+          globIgnores: ['**/version.json'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -95,6 +100,25 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Emit a lightweight uncached version manifest on every build so the client can detect
+      // newly deployed game versions automatically without interrupting active matches.
+      {
+        name: 'emit-version-manifest',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify({version: buildVersion, builtAt: new Date().toISOString()}),
+              'utf-8',
+            );
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

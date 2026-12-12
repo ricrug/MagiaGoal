@@ -638,6 +638,7 @@ export class MagiaSoccerEngine {
   private ballPos = { x: 0, y: BALL_RADIUS, z: 0 };
   private ballVel = { x: 0, y: 0, z: 0 };
   private ballOwner: PlayerEntity | null = null;
+  private ballLastActor: PlayerEntity | null = null;
   private ballPickupLock = 0;
   private ballMagicShotTimer = 0;
   private ballMagicColor = new THREE.Color('#fb7185');
@@ -2397,6 +2398,7 @@ export class MagiaSoccerEngine {
     this.ballPos = { x: 0, y: BALL_RADIUS, z: 0 };
     this.ballVel = { x: 0, y: 0, z: 0 };
     this.ballOwner = null;
+    this.ballLastActor = null;
     this.ballMagnetTarget = null;
     this.ballMagnetTimer = 0;
     this.ballMagicShotTimer = 0;
@@ -2571,7 +2573,12 @@ export class MagiaSoccerEngine {
     this.playerMagicCharge = Math.min(100, this.playerMagicCharge + dt * 7.0);
     this.aiMagicCharge = Math.min(100, this.aiMagicCharge + dt * 4.8 * aiScale.magicChargeMult);
 
-    if (this.ballPickupLock > 0) this.ballPickupLock = Math.max(0, this.ballPickupLock - dt);
+    if (this.ballPickupLock > 0) {
+      this.ballPickupLock = Math.max(0, this.ballPickupLock - dt);
+      if (this.ballPickupLock === 0) {
+        this.ballLastActor = null;
+      }
+    }
     if (this.ballMagicShotTimer > 0) {
       this.ballMagicShotTimer = Math.max(0, this.ballMagicShotTimer - dt);
     }
@@ -3137,6 +3144,7 @@ export class MagiaSoccerEngine {
         owner.vx = gk.gkActionDirX * 3.2;
         owner.vz = gk.gkActionDirZ * 3.2;
         this.ballOwner = gk;
+        this.ballLastActor = gk;
         this.ballMagicShotTimer = 0;
         this.ballPickupLock = 0.34;
         gk.gkHoldTimer = 0.44;
@@ -3152,6 +3160,7 @@ export class MagiaSoccerEngine {
       const distBall = Math.hypot(gk.x - this.ballPos.x, gk.z - this.ballPos.z);
       if (distBall < 2.15) {
         this.ballOwner = gk;
+        this.ballLastActor = gk;
         this.ballMagicShotTimer = 0;
         this.ballPickupLock = 0.3;
         gk.gkHoldTimer = 0.4;
@@ -3236,6 +3245,7 @@ export class MagiaSoccerEngine {
 
       if (canCleanCatch) {
         this.ballOwner = gk;
+        this.ballLastActor = gk;
         this.ballMagicShotTimer = 0;
         this.ballPickupLock = 0.38;
         gk.gkHoldTimer = 0.52;
@@ -3249,6 +3259,7 @@ export class MagiaSoccerEngine {
       } else {
         // Explosive fist punch-out from the ball's exact continuous position (no snapping!)
         this.ballOwner = null;
+        this.ballLastActor = gk;
         this.ballMagnetTarget = null;
         this.ballMagnetTimer = 0;
         this.ballMagicShotTimer = 0;
@@ -3268,7 +3279,8 @@ export class MagiaSoccerEngine {
       }
     } else {
       // Attacker narrowly powers through glancing contact in mid-air (avoid per-frame collision spam)
-      this.ballPickupLock = 0.32;
+      this.ballLastActor = gk;
+      this.ballPickupLock = 0.24;
       owner.vx = owner.vx * 0.72;
       owner.vz += sideSign * 1.6;
       gk.vx = -frontDir * 1.4;
@@ -4425,6 +4437,7 @@ export class MagiaSoccerEngine {
     const dist = Math.max(0.1, Math.hypot(dx, dz));
 
     this.ballOwner = null;
+    this.ballLastActor = passer;
     this.ballMagnetTarget = null;
     this.ballMagnetTimer = 0;
     this.ballPickupLock = 0.18;
@@ -4510,6 +4523,7 @@ export class MagiaSoccerEngine {
     const dist = Math.hypot(dx, dz) || 1;
 
     this.ballOwner = null;
+    this.ballLastActor = gk;
     this.ballMagnetTarget = null;
     this.ballMagnetTimer = 0;
     this.ballPickupLock = 0.24;
@@ -4633,6 +4647,7 @@ export class MagiaSoccerEngine {
     this.computeAimedShotVelocity(shooter, effectivePower, effectiveMagic, this.shotVelScratch);
 
     this.ballOwner = null;
+    this.ballLastActor = shooter;
     this.ballMagnetTarget = null;
     this.ballMagnetTimer = 0;
     this.ballPickupLock = 0.25;
@@ -4845,6 +4860,7 @@ export class MagiaSoccerEngine {
               const frontDir = gk.team === 'player' ? 1 : -1;
               if (Math.random() < 0.68) {
                 this.ballOwner = gk;
+                this.ballLastActor = gk;
                 this.ballMagicShotTimer = 0;
                 this.ballPickupLock = 0.42;
                 gk.gkHoldTimer = 0.48;
@@ -4870,12 +4886,14 @@ export class MagiaSoccerEngine {
             const stealChance = aerialDuel ? 0.38 : 0.12;
             if (this.ballOwner === a && (b.dashTimer > 0 || b.slideTimer > 0 || Math.random() < stealChance)) {
               this.ballOwner = b;
+              this.ballLastActor = b;
               this.ballPickupLock = 0.42;
               a.stunTimer = Math.max(a.stunTimer, b.slideTimer > 0 ? 0.75 : 0.35);
               if (b.team === 'player') this.stats.steals++;
               soundEngine.playSteal();
             } else if (this.ballOwner === b && (a.dashTimer > 0 || a.slideTimer > 0 || Math.random() < stealChance)) {
               this.ballOwner = a;
+              this.ballLastActor = a;
               this.ballPickupLock = 0.42;
               b.stunTimer = Math.max(b.stunTimer, a.slideTimer > 0 ? 0.75 : 0.35);
               if (a.team === 'player') this.stats.steals++;
@@ -5274,6 +5292,56 @@ export class MagiaSoccerEngine {
       // Physical rolling spin directly derived from actual continuous travel distance (1 / BALL_RADIUS)
       this.ballMesh.rotation.z -= moveX / BALL_RADIUS;
       this.ballMesh.rotation.x += moveZ / BALL_RADIUS;
+
+      // Solid goalkeeper barrier even against dribbled/carried balls so a dribbler can NEVER poke the ball through the GK
+      if (owner.role !== 'gk') {
+        for (let i = 0; i < this.players.length; i++) {
+          const gk = this.players[i];
+          if (gk.role !== 'gk' || gk.team === owner.team) continue;
+          if (this.ballPickupLock > 0 && this.ballLastActor === gk) continue;
+
+          const bDx = this.ballPos.x - gk.x;
+          const bDz = this.ballPos.z - gk.z;
+          const bDist = Math.hypot(bDx, bDz);
+          const inGkBodyY = this.ballPos.y >= gk.y - 0.15 && this.ballPos.y <= gk.y + 1.96;
+
+          if (bDist < 1.02 && inGkBodyY) {
+            const frontDir = gk.team === 'player' ? 1 : -1;
+            const nx = bDist > 0.001 ? bDx / bDist : frontDir;
+            const nz = bDist > 0.001 ? bDz / bDist : 0;
+
+            if (gk.stunTimer <= 0) {
+              // Active goalkeeper immediately smothers or blocks the ball cleanly
+              this.ballOwner = gk;
+              this.ballLastActor = gk;
+              this.ballMagicShotTimer = 0;
+              this.ballPickupLock = 0.36;
+              gk.gkHoldTimer = 0.48;
+              gk.gkAction = 'none';
+              gk.gkActionTimer = 0;
+              owner.stunTimer = Math.max(owner.stunTimer, 0.48);
+              owner.vx = frontDir * 4.2;
+              owner.vz = nz * 2.4;
+              soundEngine.playSave(false);
+              this.spawnParticles(this.ballPos.x, Math.max(0.6, this.ballPos.y), this.ballPos.z, '#38bdf8', 14, 4.6, 0.92);
+            } else {
+              // Even when stunned, the goalkeeper's body is solid — deflect the ball physically outward
+              this.ballOwner = null;
+              this.ballLastActor = gk;
+              this.ballPickupLock = 0.18;
+              this.ballPos.x = gk.x + nx * 1.04;
+              this.ballPos.z = gk.z + nz * 1.04;
+              const bounceSpd = Math.max(6.2, ownerSpeed * 0.85);
+              this.ballVel.x = (nx * 0.72 + frontDir * 0.28) * bounceSpd;
+              this.ballVel.z = nz * bounceSpd + (Math.random() - 0.5) * 1.6;
+              this.ballVel.y = Math.max(2.2, this.ballVel.y * 0.4 + 2.4);
+              soundEngine.playBounce(0.55);
+              this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#e0f2fe', 10, 3.8, 0.8);
+            }
+            break;
+          }
+        }
+      }
     } else {
       // Smooth magnetic tractor pull when magnet_ball or techno_warp is active
       if (this.ballMagnetTarget && this.ballMagnetTimer > 0) {
@@ -5345,16 +5413,213 @@ export class MagiaSoccerEngine {
           this.ballVel.z = -Math.abs(this.ballVel.z) * 0.82;
         }
 
-        // Check player & goalkeeper interception BEFORE goal-line scoring along the continuous micro-segment
-        if (this.ballPickupLock <= 0) {
-          const segDx = this.ballPos.x - prevBallX;
-          const segDz = this.ballPos.z - prevBallZ;
-          const segLenSq = segDx * segDx + segDz * segDz;
-          const curBallSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
+        // Check goalkeeper solid collision & interception FIRST (never skipped by shot ballPickupLock!),
+        // then field player interception along the continuous micro-segment BEFORE goal-line scoring.
+        const segDx = this.ballPos.x - prevBallX;
+        const segDz = this.ballPos.z - prevBallZ;
+        const segLenSq = segDx * segDx + segDz * segDz;
+        const curBallSpeed = Math.hypot(this.ballVel.x, this.ballVel.z);
+        let gkHandledBall = false;
 
+        // Pass 1: Goalkeepers (always physically solid — never phased through by shots, rebounds, or stun)
+        for (let i = 0; i < this.players.length; i++) {
+          const p = this.players[i];
+          if (p.role !== 'gk') continue;
+          // Only ignore the GK who *just* threw/punched/parried/deflected the ball on this lock window
+          if (this.ballPickupLock > 0 && this.ballLastActor === p) continue;
+
+          let t = 1;
+          if (segLenSq > 0.0001) {
+            t = THREE.MathUtils.clamp(
+              ((p.x - prevBallX) * segDx + (p.z - prevBallZ) * segDz) / segLenSq,
+              0,
+              1,
+            );
+          }
+          const nearX = prevBallX + segDx * t;
+          const nearY = prevBallY + (this.ballPos.y - prevBallY) * t;
+          const nearZ = prevBallZ + segDz * t;
+
+          const frontDir = p.team === 'player' ? 1 : -1;
+          const dist = Math.hypot(p.x - nearX, p.z - nearZ);
+
+          // Even if stunned, the goalkeeper's body capsule remains completely solid and deflects the ball!
+          if (p.stunTimer > 0) {
+            const solidBodyRadius = 0.96;
+            const inBodyY = nearY >= p.y - 0.12 && nearY <= p.y + 1.94;
+            if (dist < solidBodyRadius && inBodyY) {
+              const outDx = nearX - p.x;
+              const outDz = nearZ - p.z;
+              const outLen = Math.hypot(outDx, outDz);
+              const nx = outLen > 0.001 ? outDx / outLen : frontDir;
+              const nz = outLen > 0.001 ? outDz / outLen : 0;
+
+              this.ballPos.x = p.x + nx * (solidBodyRadius + 0.04);
+              this.ballPos.y = Math.max(BALL_RADIUS, nearY);
+              this.ballPos.z = p.z + nz * (solidBodyRadius + 0.04);
+
+              const deflectSpeed = Math.max(5.8, Math.min(13.5, curBallSpeed * 0.52));
+              this.ballVel.x = (nx * 0.65 + frontDir * 0.35) * deflectSpeed;
+              this.ballVel.z = nz * deflectSpeed + (Math.random() - 0.5) * 2.2;
+              this.ballVel.y = Math.max(2.6, Math.abs(this.ballVel.y) * 0.45 + 2.4);
+              this.ballMagicShotTimer = 0;
+              this.ballMagnetTarget = null;
+              this.ballMagnetTimer = 0;
+              this.ballLastActor = p;
+              this.ballPickupLock = 0.16;
+              soundEngine.playBounce(Math.min(1, curBallSpeed * 0.055));
+              this.spawnParticles(this.ballPos.x, this.ballPos.y, this.ballPos.z, '#e0f2fe', 12, 4.4, 0.85);
+              gkHandledBall = true;
+              break;
+            }
+            continue;
+          }
+
+          const isDivingGk = p.diveTimer > 0 || p.gkAction === 'smother';
+          const isPunchingGk = p.gkAction === 'punch' && p.gkActionTimer > 0;
+          const maxVertReach = isDivingGk || isPunchingGk ? 3.05 : 2.52;
+          const verticalDiff = Math.abs(nearY - (p.y + 0.96));
+          if (verticalDiff > maxVertReach || nearY < p.y - 0.18) continue;
+
+          const reach = isDivingGk ? 2.35 : isPunchingGk ? 2.18 : 1.72;
+          if (dist < reach) {
+            // Position the ball cleanly at the exact continuous contact point along this micro-segment
+            this.ballPos.x = nearX;
+            this.ballPos.y = Math.max(BALL_RADIUS, nearY);
+            this.ballPos.z = nearZ;
+
+            const isRealShot = curBallSpeed > 8.5 || this.ballMagicShotTimer > 0;
+            const isMagicBlast = this.ballMagicShotTimer > 0;
+
+            // Aerial Box Punch-Out clears high crosses & lobs cleanly from exact contact point
+            if (isPunchingGk || (nearY > 1.85 && p.y > 0.35)) {
+              const clearSide = Math.abs(nearZ) > 0.4 ? Math.sign(nearZ) : (Math.random() < 0.5 ? -1 : 1);
+              this.ballVel.x = frontDir * (14.5 + Math.random() * 3.8);
+              this.ballVel.z = clearSide * (5.2 + Math.random() * 3.4);
+              this.ballVel.y = 6.2 + Math.random() * 2.2;
+              this.ballMagicShotTimer = 0;
+              this.ballMagnetTarget = null;
+              this.ballMagnetTimer = 0;
+              this.ballLastActor = p;
+              this.ballPickupLock = 0.28;
+              this.ballOwner = null;
+              p.gkAction = 'punch';
+              p.gkActionTimer = 0.38;
+              p.gkActionMaxTime = 0.38;
+              soundEngine.playSave(true);
+              this.spawnParticles(nearX, nearY, nearZ, '#fde047', 22, 6.5, 1.05);
+              this.bannerText = `USCITA DI PUGNO DI ${p.def.name.toUpperCase()}!`;
+              this.bannerTone = 'magic';
+              this.bannerTimer = 1.25;
+              gkHandledBall = true;
+              break;
+            }
+
+            // Magic shot fingertip graze: ONLY possible at outer outstretched fingertip edge (dist >= 1.24),
+            // NEVER through the goalkeeper's solid core torso/body (dist < 1.24 is always blocked!).
+            const aiScale = this.getTournamentAiScale();
+            const baseBreak =
+              this.config.difficulty === 'leggenda'
+                ? 0.14
+                : this.config.difficulty === 'incantatore'
+                ? 0.2
+                : 0.26;
+            const magicBreakChance =
+              p.team === 'ai'
+                ? Math.max(0.07, baseBreak / aiScale.gkReflexMult)
+                : baseBreak;
+            if (isMagicBlast && dist >= 1.24 && Math.random() < magicBreakChance) {
+              const edgeSign = Math.abs(nearZ - p.z) > 0.1 ? Math.sign(nearZ - p.z) : (Math.random() < 0.5 ? -1 : 1);
+              this.ballVel.x *= 0.8;
+              this.ballVel.z += edgeSign * 2.6;
+              this.ballVel.y = Math.max(this.ballVel.y, 2.5);
+              this.ballLastActor = p;
+              this.ballPickupLock = 0.22;
+              soundEngine.playSave(false);
+              this.spawnParticles(nearX, nearY, nearZ, '#fde047', 14, 5.0, 0.92);
+              gkHandledBall = true;
+              break;
+            }
+
+            const shouldParry =
+              isMagicBlast || curBallSpeed > 15.2 || (p.diveTimer > 0 && dist > 1.12);
+
+            if (shouldParry) {
+              const sideSign =
+                Math.abs(nearZ) > 0.35
+                  ? Math.sign(nearZ)
+                  : p.diveDirZ || (Math.random() < 0.5 ? -1 : 1);
+              // Keep parried ball cleanly on the front surface of the keeper so it bounces visibly outward
+              if ((this.ballPos.x - p.x) * frontDir < 0.55) {
+                this.ballPos.x = p.x + frontDir * 0.62;
+              }
+              this.ballVel.x = frontDir * (7.8 + Math.min(8.8, curBallSpeed * 0.35));
+              this.ballVel.z = sideSign * (6.4 + Math.random() * 3.6);
+              this.ballVel.y = 4.3 + Math.random() * 2.2;
+              this.ballMagicShotTimer = 0;
+              this.ballMagnetTarget = null;
+              this.ballMagnetTimer = 0;
+              this.ballLastActor = p;
+              this.ballPickupLock = 0.24;
+              this.ballOwner = null;
+              p.kickTimer = 0.28;
+
+              const isMiracle = p.diveTimer > 0 || isMagicBlast || curBallSpeed > 19.5;
+              soundEngine.playSave(isMiracle);
+              this.spawnParticles(
+                this.ballPos.x,
+                this.ballPos.y,
+                this.ballPos.z,
+                isMiracle ? '#fde047' : '#38bdf8',
+                isMiracle ? 24 : 14,
+                isMiracle ? 6.8 : 4.8,
+                1.1,
+              );
+              if (isMiracle) {
+                this.bannerText =
+                  p.team === 'player'
+                    ? `PARATA MIRACOLOSA DI ${p.def.name.toUpperCase()}!`
+                    : `GRAN PARATA DI ${p.def.name.toUpperCase()}!`;
+                this.bannerTone = 'magic';
+                this.bannerTimer = 1.35;
+              }
+              gkHandledBall = true;
+              break;
+            }
+
+            // Clean secure goalkeeper catch (damped carry glides smoothly into chest cradle!)
+            this.ballOwner = p;
+            this.ballLastActor = p;
+            this.ballMagnetTarget = null;
+            this.ballMagnetTimer = 0;
+            this.ballMagicShotTimer = 0;
+            p.gkHoldTimer = 0.52;
+            p.gkAction = 'none';
+            p.gkActionTimer = 0;
+            if (isRealShot) {
+              soundEngine.playSave(isDivingGk);
+              this.spawnParticles(nearX, nearY, nearZ, '#38bdf8', 14, 4.6, 0.95);
+              this.bannerText = `PARATA DI ${p.def.name.toUpperCase()}!`;
+              this.bannerTone = 'info';
+              this.bannerTimer = 1.05;
+            }
+            gkHandledBall = true;
+            break;
+          }
+        }
+
+        // Pass 2: Field players
+        if (!gkHandledBall && !this.ballOwner) {
           for (let i = 0; i < this.players.length; i++) {
             const p = this.players[i];
-            if (p.stunTimer > 0) continue;
+            if (p.role === 'gk' || p.stunTimer > 0) continue;
+
+            // During pickup lock, prevent kickoff/self/same-team immediate re-capture while still allowing opponents to block shots
+            if (this.ballPickupLock > 0) {
+              if (!this.ballLastActor || p === this.ballLastActor || p.team === this.ballLastActor.team) {
+                continue;
+              }
+            }
 
             let t = 1;
             if (segLenSq > 0.0001) {
@@ -5368,131 +5633,42 @@ export class MagiaSoccerEngine {
             const nearY = prevBallY + (this.ballPos.y - prevBallY) * t;
             const nearZ = prevBallZ + segDz * t;
 
-            const isGk = p.role === 'gk';
-            const isDivingGk = isGk && (p.diveTimer > 0 || p.gkAction === 'smother');
-            const isPunchingGk = isGk && p.gkAction === 'punch' && p.gkActionTimer > 0;
-            const maxVertReach = isDivingGk || isPunchingGk ? 3.05 : isGk ? 2.5 : 1.55;
-            const verticalDiff = Math.abs(nearY - (p.y + (isGk ? 0.96 : BALL_RADIUS)));
-            if (verticalDiff > maxVertReach) continue;
+            const verticalDiff = Math.abs(nearY - (p.y + BALL_RADIUS));
+            if (verticalDiff > 1.55) continue;
 
             const dist = Math.hypot(p.x - nearX, p.z - nearZ);
-            const reach = isDivingGk ? 2.32 : isPunchingGk ? 2.15 : isGk ? 1.7 : p.y > 0.2 ? 1.15 : 0.96;
+            const reach = p.y > 0.2 ? 1.15 : 0.96;
 
             if (dist < reach) {
-              // Position the ball cleanly at the exact continuous contact point along this micro-segment
               this.ballPos.x = nearX;
               this.ballPos.y = Math.max(BALL_RADIUS, nearY);
               this.ballPos.z = nearZ;
 
-              if (isGk) {
-                const frontDir = p.team === 'player' ? 1 : -1;
-                const isRealShot = curBallSpeed > 8.5 || this.ballMagicShotTimer > 0;
-                const isMagicBlast = this.ballMagicShotTimer > 0;
-
-                // Aerial Box Punch-Out clears high crosses & lobs cleanly from exact contact point
-                if (isPunchingGk || (nearY > 1.85 && p.y > 0.35)) {
-                  const clearSide = Math.abs(nearZ) > 0.4 ? Math.sign(nearZ) : (Math.random() < 0.5 ? -1 : 1);
-                  this.ballVel.x = frontDir * (14.5 + Math.random() * 3.8);
-                  this.ballVel.z = clearSide * (5.2 + Math.random() * 3.4);
-                  this.ballVel.y = 6.2 + Math.random() * 2.2;
-                  this.ballMagicShotTimer = 0;
-                  this.ballMagnetTarget = null;
-                  this.ballMagnetTimer = 0;
-                  this.ballPickupLock = 0.28;
-                  this.ballOwner = null;
-                  p.gkAction = 'punch';
-                  p.gkActionTimer = 0.38;
-                  p.gkActionMaxTime = 0.38;
-                  soundEngine.playSave(true);
-                  this.spawnParticles(nearX, nearY, nearZ, '#fde047', 22, 6.5, 1.05);
-                  this.bannerText = `USCITA DI PUGNO DI ${p.def.name.toUpperCase()}!`;
-                  this.bannerTone = 'magic';
-                  this.bannerTimer = 1.25;
-                  break;
-                }
-
-                const aiScale = this.getTournamentAiScale();
-                const baseBreak =
-                  this.config.difficulty === 'leggenda'
-                    ? 0.16
-                    : this.config.difficulty === 'incantatore'
-                    ? 0.22
-                    : 0.28;
-                const magicBreakChance =
-                  p.team === 'ai'
-                    ? Math.max(0.08, baseBreak / aiScale.gkReflexMult)
-                    : baseBreak;
-                if (isMagicBlast && dist > 1.05 && Math.random() < magicBreakChance) {
-                  this.ballVel.y = Math.max(this.ballVel.y, 2.2);
-                  this.ballPickupLock = 0.24;
-                  soundEngine.playSave(false);
-                  this.spawnParticles(nearX, nearY, nearZ, '#fde047', 12, 4.8, 0.9);
-                  break;
-                }
-
-                const shouldParry =
-                  isMagicBlast || curBallSpeed > 15.2 || (p.diveTimer > 0 && dist > 1.12);
-
-                if (shouldParry) {
-                  const sideSign =
-                    Math.abs(nearZ) > 0.35
-                      ? Math.sign(nearZ)
-                      : p.diveDirZ || (Math.random() < 0.5 ? -1 : 1);
-                  this.ballVel.x = frontDir * (7.6 + Math.min(8.8, curBallSpeed * 0.35));
-                  this.ballVel.z = sideSign * (6.4 + Math.random() * 3.6);
-                  this.ballVel.y = 4.3 + Math.random() * 2.2;
-                  this.ballMagicShotTimer = 0;
-                  this.ballMagnetTarget = null;
-                  this.ballMagnetTimer = 0;
-                  this.ballPickupLock = 0.26;
-                  this.ballOwner = null;
-                  p.kickTimer = 0.28;
-
-                  const isMiracle = p.diveTimer > 0 || isMagicBlast || curBallSpeed > 19.5;
-                  soundEngine.playSave(isMiracle);
-                  this.spawnParticles(
-                    nearX,
-                    nearY,
-                    nearZ,
-                    isMiracle ? '#fde047' : '#38bdf8',
-                    isMiracle ? 24 : 14,
-                    isMiracle ? 6.8 : 4.8,
-                    1.1,
-                  );
-                  if (isMiracle) {
-                    this.bannerText =
-                      p.team === 'player'
-                        ? `PARATA MIRACOLOSA DI ${p.def.name.toUpperCase()}!`
-                        : `GRAN PARATA DI ${p.def.name.toUpperCase()}!`;
-                    this.bannerTone = 'magic';
-                    this.bannerTimer = 1.35;
-                  }
-                  break;
-                }
-
-                // Clean secure goalkeeper catch (damped carry glides smoothly into chest cradle!)
-                this.ballOwner = p;
-                this.ballMagnetTarget = null;
-                this.ballMagnetTimer = 0;
+              // High-velocity close-range shot hitting an opposing defender deflects physically
+              if (this.ballPickupLock > 0 && curBallSpeed > 15.5) {
+                const outDx = nearX - p.x;
+                const outDz = nearZ - p.z;
+                const outLen = Math.hypot(outDx, outDz);
+                const nx = outLen > 0.001 ? outDx / outLen : (p.team === 'player' ? 1 : -1);
+                const nz = outLen > 0.001 ? outDz / outLen : 0;
+                const blockSpd = Math.min(12.5, curBallSpeed * 0.45);
+                this.ballVel.x = nx * blockSpd;
+                this.ballVel.z = nz * blockSpd + (Math.random() - 0.5) * 3.0;
+                this.ballVel.y = Math.max(2.8, Math.abs(this.ballVel.y) * 0.4 + 2.2);
                 this.ballMagicShotTimer = 0;
-                p.gkHoldTimer = 0.52;
-                p.gkAction = 'none';
-                p.gkActionTimer = 0;
-                if (isRealShot) {
-                  soundEngine.playSave(isDivingGk);
-                  this.spawnParticles(nearX, nearY, nearZ, '#38bdf8', 14, 4.6, 0.95);
-                  this.bannerText = `PARATA DI ${p.def.name.toUpperCase()}!`;
-                  this.bannerTone = 'info';
-                  this.bannerTimer = 1.05;
-                }
+                this.ballLastActor = p;
+                this.ballPickupLock = 0.16;
+                soundEngine.playBounce(0.65);
+                this.spawnParticles(nearX, nearY, nearZ, '#e0f2fe', 10, 4.2, 0.85);
                 break;
               }
 
               // Field player control (smooth damped pull to feet)
               this.ballOwner = p;
+              this.ballLastActor = p;
               this.ballMagnetTarget = null;
               this.ballMagnetTimer = 0;
-              if (p.team === 'player' && p.role !== 'gk') {
+              if (p.team === 'player') {
                 this.activePlayerIndex = i;
               }
               break;
@@ -5500,8 +5676,8 @@ export class MagiaSoccerEngine {
           }
         }
 
-        if (this.ballOwner) {
-          break;
+        if (this.ballOwner || gkHandledBall) {
+          if (this.ballOwner) break;
         }
 
         const inGoalMouthZ = Math.abs(this.ballPos.z) < GOAL_HALF_W - BALL_RADIUS * 0.35;
