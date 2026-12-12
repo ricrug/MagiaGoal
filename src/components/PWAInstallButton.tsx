@@ -1,8 +1,18 @@
-import { Download, Smartphone, X } from 'lucide-react';
+import { Download, RefreshCw, Smartphone, X } from 'lucide-react';
 import { useState } from 'react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
-export function PWAInstallButton() {
+interface PWAInstallButtonProps {
+  updateAvailable?: boolean;
+  isUpdating?: boolean;
+  onApplyUpdate?: () => void;
+}
+
+export function PWAInstallButton({
+  updateAvailable = false,
+  isUpdating = false,
+  onApplyUpdate,
+}: PWAInstallButtonProps) {
   const { canNativeInstall, isInstalled, isInstalling, isIOS, isAndroid, install } =
     usePWAInstall();
   const [showManualGuide, setShowManualGuide] = useState(false);
@@ -13,6 +23,12 @@ export function PWAInstallButton() {
   }
 
   const handleClick = async () => {
+    // Always ensure the user updates to the latest PWA build before installing
+    if (updateAvailable && onApplyUpdate) {
+      onApplyUpdate();
+      return;
+    }
+
     if (canNativeInstall) {
       const result = await install();
       if (result === 'unavailable') {
@@ -27,16 +43,30 @@ export function PWAInstallButton() {
     <>
       <button
         type="button"
-        disabled={isInstalling}
+        disabled={isInstalling || isUpdating}
         onClick={() => void handleClick()}
-        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-100 whitespace-nowrap shrink-0 transition-colors hover:bg-cyan-500/25 active:scale-[0.98] disabled:opacity-60"
+        className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors active:scale-[0.98] disabled:opacity-60 ${
+          updateAvailable
+            ? 'border-pink-400/50 bg-pink-500/20 text-pink-100 hover:bg-pink-500/30'
+            : 'border-cyan-400/40 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25'
+        }`}
       >
-        {isIOS && !canNativeInstall ? (
+        {updateAvailable ? (
+          <RefreshCw className={`h-3.5 w-3.5 text-pink-300 ${isUpdating ? 'animate-spin' : ''}`} />
+        ) : isIOS && !canNativeInstall ? (
           <Smartphone className="h-3.5 w-3.5 text-cyan-300" />
         ) : (
           <Download className="h-3.5 w-3.5 text-cyan-300" />
         )}
-        <span>{isInstalling ? 'Installazione...' : 'Installa App'}</span>
+        <span>
+          {isUpdating
+            ? 'Aggiornamento...'
+            : updateAvailable
+            ? 'Aggiorna per Installare'
+            : isInstalling
+            ? 'Installazione...'
+            : 'Installa App'}
+        </span>
       </button>
 
       {showManualGuide && (
@@ -54,7 +84,7 @@ export function PWAInstallButton() {
               <div className="flex items-center gap-2">
                 <Download className="h-4 w-4 text-cyan-300" />
                 <h3 className="font-display text-base font-bold text-white">
-                  Installa Magia Goal
+                  Installa Magia Goal (v{__APP_VERSION__})
                 </h3>
               </div>
               <button

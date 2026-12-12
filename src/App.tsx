@@ -111,9 +111,10 @@ function MagiaGoalApp() {
   const [setupModalStep, setSetupModalStep] = useState<SetupModalStep>('mode');
   const [setupModalMode, setSetupModalMode] = useState<SelectedGameMode>('quick');
   const justWonTournamentRef = useRef(false);
-  const { updateAvailable, isReloading, applyUpdate, dismissUpdate } = useAppUpdateCheck({
-    isMatchInProgress: mode === 'playing',
-  });
+  const { updateAvailable, remoteAppVersion, isReloading, applyUpdate, dismissUpdate } =
+    useAppUpdateCheck({
+      isMatchInProgress: mode === 'playing',
+    });
 
   const updateConfig = useCallback((next: TeamCustomization) => {
     setConfig(next);
@@ -346,6 +347,11 @@ function MagiaGoalApp() {
           <HomeLauncher
             config={config}
             tournament={tournament}
+            updateAvailable={updateAvailable}
+            isUpdating={isReloading}
+            onApplyUpdate={() => {
+              void applyUpdate();
+            }}
             onOpenSetupModal={openSetupModal}
             onQuickLaunch={startQuickMatch}
             onOpenTournamentTab={() => setActiveTab('tournament')}
@@ -402,6 +408,7 @@ function MagiaGoalApp() {
 
       <UpdatePromptBanner
         visible={updateAvailable}
+        remoteAppVersion={remoteAppVersion}
         isReloading={isReloading}
         onReload={() => {
           void applyUpdate();

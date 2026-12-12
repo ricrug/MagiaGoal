@@ -2,6 +2,7 @@ import { RefreshCw, Sparkles, X } from 'lucide-react';
 
 interface UpdatePromptBannerProps {
   visible: boolean;
+  remoteAppVersion?: string | null;
   isReloading: boolean;
   onReload: () => void;
   onDismiss: () => void;
@@ -9,6 +10,7 @@ interface UpdatePromptBannerProps {
 
 export function UpdatePromptBanner({
   visible,
+  remoteAppVersion,
   isReloading,
   onReload,
   onDismiss,
@@ -27,7 +29,9 @@ export function UpdatePromptBanner({
 
       <div className="min-w-0 flex-1">
         <p className="text-xs font-bold tracking-tight text-white">
-          Nuova versione disponibile
+          {remoteAppVersion
+            ? `Nuova versione v${remoteAppVersion} disponibile`
+            : 'Nuova versione disponibile'}
         </p>
         <p className="text-[11px] leading-snug text-slate-300">
           Ricarica il gioco per applicare gli ultimi aggiornamenti.

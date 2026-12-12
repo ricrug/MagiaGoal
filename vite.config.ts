@@ -16,6 +16,7 @@ export default defineConfig(() => {
   return {
     base,
     define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
       __APP_BUILD_VERSION__: JSON.stringify(buildVersion),
     },
     plugins: [
@@ -32,6 +33,7 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: base,
+          lang: 'it',
           name: 'Magia Goal',
           short_name: 'Magia Goal',
           description:
@@ -65,10 +67,16 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,webp,woff,woff2}'],
           globIgnores: ['**/version.json'],
+          navigateFallbackDenylist: [/version\.json$/i],
           runtimeCaching: [
+            {
+              urlPattern: /\/version\.json(\?.*)?$/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

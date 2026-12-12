@@ -28,6 +28,9 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface HomeLauncherProps {
   config: TeamCustomization;
   tournament: TournamentState;
+  updateAvailable?: boolean;
+  isUpdating?: boolean;
+  onApplyUpdate?: () => void;
   onOpenSetupModal: (step: SetupModalStep, mode?: SelectedGameMode) => void;
   onQuickLaunch: () => void;
   onOpenTournamentTab: () => void;
@@ -37,6 +40,9 @@ interface HomeLauncherProps {
 export function HomeLauncher({
   config,
   tournament,
+  updateAvailable = false,
+  isUpdating = false,
+  onApplyUpdate,
   onOpenSetupModal,
   onQuickLaunch,
   onOpenTournamentTab,
@@ -82,7 +88,7 @@ export function HomeLauncher({
         {/* Left Focal Hero Column */}
         <div className="col-span-7 flex flex-col justify-center">
           <p className="text-[11px] font-medium text-pink-300 sm:text-xs">
-            Magia Goal · Un videogioco sviluppato da Emma
+            Magia Goal · Un videogioco sviluppato da Emma · v{__APP_VERSION__}
           </p>
 
           <h1
@@ -165,7 +171,11 @@ export function HomeLauncher({
               <span>Divise e Nomi</span>
             </button>
 
-            <PWAInstallButton />
+            <PWAInstallButton
+              updateAvailable={updateAvailable}
+              isUpdating={isUpdating}
+              onApplyUpdate={onApplyUpdate}
+            />
           </div>
         </div>
 

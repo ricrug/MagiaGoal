@@ -8,6 +8,7 @@ interface UseAppUpdateCheckOptions {
 
 interface UseAppUpdateCheckResult {
   updateAvailable: boolean;
+  remoteAppVersion: string | null;
   isReloading: boolean;
   applyUpdate: () => Promise<void>;
   dismissUpdate: () => void;
@@ -15,16 +16,44 @@ interface UseAppUpdateCheckResult {
 
 interface VersionManifest {
   version?: string;
+  appVersion?: string;
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
-const MIN_CHECK_GAP_MS = 12_000;
+const MIN_CHECK_GAP_MS = 10_000;
+
+async function waitForInstallingWorker(worker: ServiceWorker, timeoutMs = 6000): Promise<void> {
+  if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    const timer = window.setTimeout(() => {
+      worker.removeEventListener('statechange', onStateChange);
+      resolve();
+    }, timeoutMs);
+
+    const onStateChange = () => {
+      if (
+        worker.state === 'installed' ||
+        worker.state === 'activated' ||
+        worker.state === 'redundant'
+      ) {
+        window.clearTimeout(timer);
+        worker.removeEventListener('statechange', onStateChange);
+        resolve();
+      }
+    };
+
+    worker.addEventListener('statechange', onStateChange);
+  });
+}
 
 export function useAppUpdateCheck({
   isMatchInProgress,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 }: UseAppUpdateCheckOptions): UseAppUpdateCheckResult {
   const [detectedVersion, setDetectedVersion] = useState<string | null>(null);
+  const [remoteAppVersion, setRemoteAppVersion] = useState<string | null>(null);
   const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
   const [isReloading, setIsReloading] = useState(false);
 
@@ -38,8 +67,11 @@ export function useAppUpdateCheck({
 
   isMatchRef.current = isMatchInProgress;
 
-  const markUpdateAvailable = useCallback((versionToken: string) => {
+  const markUpdateAvailable = useCallback((versionToken: string, appVer?: string | null) => {
     setDetectedVersion((prev) => (prev === versionToken ? prev : versionToken));
+    if (appVer) {
+      setRemoteAppVersion(appVer);
+    }
   }, []);
 
   const checkForUpdate = useCallback(
@@ -59,8 +91,13 @@ export function useAppUpdateCheck({
 
       try {
         // 1. Ask the registered PWA Service Worker to check for an updated script/precache
-        const reg = swRegistrationRef.current;
+        const reg =
+          swRegistrationRef.current ??
+          (typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+            ? await navigator.serviceWorker.getRegistration()
+            : undefined);
         if (reg) {
+          swRegistrationRef.current = reg;
           try {
             await reg.update();
             if (reg.waiting) {
@@ -90,10 +127,14 @@ export function useAppUpdateCheck({
                 typeof data?.version === 'string' && data.version.trim().length > 0
                   ? data.version.trim()
                   : null;
+              const appVer =
+                typeof data?.appVersion === 'string' && data.appVersion.trim().length > 0
+                  ? data.appVersion.trim()
+                  : null;
               const currentVersion =
                 typeof __APP_BUILD_VERSION__ === 'string' ? __APP_BUILD_VERSION__ : '';
               if (remoteVersion && currentVersion && remoteVersion !== currentVersion) {
-                markUpdateAvailable(remoteVersion);
+                markUpdateAvailable(remoteVersion, appVer);
               }
             }
           }
@@ -148,12 +189,11 @@ export function useAppUpdateCheck({
     const justReturnedFromMatch = prevMatchRef.current;
     prevMatchRef.current = false;
 
-    // Initial check on launch or immediately upon returning to menu after a match
     const startupTimer = window.setTimeout(
       () => {
         void checkForUpdate(justReturnedFromMatch);
       },
-      justReturnedFromMatch ? 400 : 2500,
+      justReturnedFromMatch ? 350 : 1800,
     );
 
     const intervalId = window.setInterval(() => {
@@ -189,37 +229,69 @@ export function useAppUpdateCheck({
     if (isReloading) return;
     setIsReloading(true);
 
-    try {
-      if (hasWaitingSwRef.current && updateSwFnRef.current) {
-        await updateSwFnRef.current(true);
-        // Fallback reload in case controllerchange does not fire promptly
-        window.setTimeout(() => {
-          window.location.reload();
-        }, 650);
-        return;
-      }
+    let reloaded = false;
+    const triggerReloadOnce = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
 
-      // Trigger one last SW update check before reloading cleanly
-      const reg = swRegistrationRef.current;
+    try {
+      const reg =
+        swRegistrationRef.current ??
+        (typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+          ? await navigator.serviceWorker.getRegistration()
+          : undefined);
+
       if (reg) {
         try {
           await reg.update();
-          if (reg.waiting && updateSwFnRef.current) {
-            await updateSwFnRef.current(true);
-            window.setTimeout(() => {
-              window.location.reload();
-            }, 650);
-            return;
+          if (reg.installing) {
+            await waitForInstallingWorker(reg.installing);
           }
         } catch {
-          // proceed to direct reload
+          // ignore update fetch error and continue to activation/cache clear
         }
+
+        const waitingWorker = reg.waiting;
+        if (waitingWorker) {
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.addEventListener('controllerchange', triggerReloadOnce, {
+              once: true,
+            });
+          }
+
+          if (updateSwFnRef.current) {
+            void updateSwFnRef.current(true);
+          } else {
+            waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+          }
+
+          window.setTimeout(triggerReloadOnce, 1500);
+          return;
+        }
+
+        // If version.json changed but no new SW is waiting yet, clear stale precaches and unregister
+        // so the browser fetches the fresh index.html and registers the latest PWA cleanly.
+        if (typeof caches !== 'undefined') {
+          const keys = await caches.keys();
+          await Promise.all(
+            keys
+              .filter((k) => k.includes('workbox') || k.includes('precache'))
+              .map((k) => caches.delete(k)),
+          );
+        }
+        await reg.unregister();
+      } else if (hasWaitingSwRef.current && updateSwFnRef.current) {
+        await updateSwFnRef.current(true);
+        window.setTimeout(triggerReloadOnce, 1200);
+        return;
       }
     } catch {
-      // proceed to direct reload
+      // Fall through to clean reload
     }
 
-    window.location.reload();
+    triggerReloadOnce();
   }, [isReloading]);
 
   const dismissUpdate = useCallback(() => {
@@ -233,6 +305,7 @@ export function useAppUpdateCheck({
 
   return {
     updateAvailable,
+    remoteAppVersion,
     isReloading,
     applyUpdate,
     dismissUpdate,
