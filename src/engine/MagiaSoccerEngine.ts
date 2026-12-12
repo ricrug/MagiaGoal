@@ -33,6 +33,7 @@ export interface EngineInputState {
   dashTrigger: boolean;
   magicTrigger: boolean;
   slideTrigger: boolean;
+  flyHeld: boolean;
 }
 
 interface PlayerEntity {
@@ -46,6 +47,7 @@ interface PlayerEntity {
   y: number;
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   yaw: number;
   animPhase: number;
@@ -60,6 +62,9 @@ interface PlayerEntity {
   slideDirZ: number;
   boostTimer: number;
   slowTimer: number;
+  flightFuel: number;
+  isFlying: boolean;
+  flutterSoundTimer: number;
   rig: Character3DRig;
 }
 
@@ -413,6 +418,7 @@ export class MagiaSoccerEngine {
     dashTrigger: false,
     magicTrigger: false,
     slideTrigger: false,
+    flyHeld: false,
   };
 
   private stats: MatchStats = {
@@ -1132,6 +1138,7 @@ export class MagiaSoccerEngine {
         y: 0,
         z: slot.z,
         vx: 0,
+        vy: 0,
         vz: 0,
         yaw: Math.PI / 2,
         animPhase: idx * 0.8,
@@ -1146,6 +1153,9 @@ export class MagiaSoccerEngine {
         slideDirZ: 0,
         boostTimer: 0,
         slowTimer: 0,
+        flightFuel: 100,
+        isFlying: false,
+        flutterSoundTimer: 0,
         rig,
       });
     });
@@ -1188,6 +1198,7 @@ export class MagiaSoccerEngine {
         y: 0,
         z: slot.z,
         vx: 0,
+        vy: 0,
         vz: 0,
         yaw: -Math.PI / 2,
         animPhase: idx * 0.9,
@@ -1202,6 +1213,9 @@ export class MagiaSoccerEngine {
         slideDirZ: 0,
         boostTimer: 0,
         slowTimer: 0,
+        flightFuel: 100,
+        isFlying: false,
+        flutterSoundTimer: 0,
         rig,
       });
     });
@@ -1251,6 +1265,30 @@ export class MagiaSoccerEngine {
     this.input.magicTrigger = true;
   }
 
+  public setFlyHeld(held: boolean): void {
+    const active = this.players[this.activePlayerIndex];
+    if (held && !this.input.flyHeld && active && active.def.faction === 'fairies') {
+      if (
+        !this.isPaused &&
+        !this.matchEnded &&
+        !this.goalPauseTimer &&
+        active.y <= 0.08 &&
+        active.stunTimer <= 0 &&
+        active.slideTimer <= 0 &&
+        active.flightFuel >= 10
+      ) {
+        active.vy = 8.9;
+        active.y = 0.09;
+        active.flightFuel = Math.max(0, active.flightFuel - 8);
+        active.isFlying = true;
+        active.flutterSoundTimer = 0.28;
+        soundEngine.playJump();
+        this.spawnParticles(active.x, 0.45, active.z, active.def.wingColor, 12, 4.4, 0.9);
+      }
+    }
+    this.input.flyHeld = held;
+  }
+
   public togglePause(): void {
     this.isPaused = !this.isPaused;
     soundEngine.setStadiumPaused(this.isPaused);
@@ -1264,6 +1302,7 @@ export class MagiaSoccerEngine {
     this.ballMagicShotTimer = 0;
     this.ballPickupLock = 0.4;
     this.input.shootHeld = false;
+    this.input.flyHeld = false;
     this.shootChargeTime = 0;
 
     for (const p of this.players) {
@@ -1271,12 +1310,15 @@ export class MagiaSoccerEngine {
       p.z = p.homeZ;
       p.y = 0;
       p.vx = 0;
+      p.vy = 0;
       p.vz = 0;
       p.stunTimer = 0;
       p.slideTimer = 0;
       p.slideCooldown = 0;
       p.slowTimer = 0;
       p.boostTimer = 0;
+      p.flightFuel = 100;
+      p.isFlying = false;
       p.yaw = p.team === 'player' ? Math.PI / 2 : -Math.PI / 2;
     }
     this.activePlayerIndex = 0;
@@ -1429,6 +1471,83 @@ export class MagiaSoccerEngine {
       p.x = THREE.MathUtils.clamp(p.x, -PITCH_HALF_W + 0.7, PITCH_HALF_W - 0.7);
       p.z = THREE.MathUtils.clamp(p.z, -PITCH_HALF_D + 0.7, PITCH_HALF_D - 0.7);
 
+      // Fairy Jump & Wing Flight vertical physics
+      const isHumanControlled = p.team === 'player' && i === this.activePlayerIndex;
+      const aiWantsAerial =
+        !isHumanControlled &&
+        p.def.faction === 'fairies' &&
+        p.role !== 'gk' &&
+        p.flightFuel > 32 &&
+        ((!this.ballOwner &&
+          this.ballPos.y > 1.35 &&
+          Math.hypot(this.ballPos.x - p.x, this.ballPos.z - p.z) < 4.4) ||
+          (this.ballOwner === p &&
+            this.players.some(
+              (other) =>
+                other.team !== p.team &&
+                other.slideTimer > 0 &&
+                Math.hypot(other.x - p.x, other.z - p.z) < 3.0,
+            )));
+
+      const wantsFly =
+        p.def.faction === 'fairies' &&
+        p.stunTimer <= 0 &&
+        p.slideTimer <= 0 &&
+        (isHumanControlled ? this.input.flyHeld : aiWantsAerial);
+
+      if (wantsFly && p.flightFuel > 0) {
+        if (p.y <= 0.05 && p.vy <= 0 && p.flightFuel >= 10) {
+          p.vy = 8.9;
+          p.y = 0.07;
+          p.flightFuel = Math.max(0, p.flightFuel - 8);
+          p.isFlying = true;
+          p.flutterSoundTimer = 0.26;
+          if (isHumanControlled) soundEngine.playJump();
+          this.spawnParticles(p.x, 0.45, p.z, p.def.wingColor, 10, 4.2, 0.85);
+        } else if (p.y > 0.05) {
+          p.isFlying = true;
+          p.flightFuel = Math.max(0, p.flightFuel - dt * 28);
+          const targetHoverY = 2.55;
+          const targetVy =
+            p.y < targetHoverY
+              ? THREE.MathUtils.clamp((targetHoverY - p.y) * 3.8, 0.7, 6.2)
+              : -0.35;
+          p.vy = THREE.MathUtils.damp(p.vy, targetVy, 6.5, dt);
+          p.flutterSoundTimer -= dt;
+          if (p.flutterSoundTimer <= 0) {
+            p.flutterSoundTimer = 0.28;
+            if (isHumanControlled) soundEngine.playWingFlutter();
+          }
+          if (Math.random() < 0.45) {
+            this.spawnParticles(p.x, p.y + 0.75, p.z, p.def.wingColor, 1, 1.8, 0.65);
+          }
+        }
+      } else {
+        p.isFlying = false;
+      }
+
+      if (p.y > 0 || p.vy !== 0) {
+        if (!p.isFlying) {
+          p.vy -= 19.5 * this.stadium.gravityScale * dt;
+        }
+        p.y += p.vy * dt;
+        if (p.y <= 0) {
+          if (p.vy < -3.4 && isHumanControlled) {
+            soundEngine.playBounce(0.32);
+          }
+          p.y = 0;
+          p.vy = 0;
+          p.isFlying = false;
+        } else if (p.y > 3.35) {
+          p.y = 3.35;
+          if (p.vy > 0) p.vy = 0;
+        }
+      }
+
+      if (p.y <= 0.02 && p.def.faction === 'fairies') {
+        p.flightFuel = Math.min(100, p.flightFuel + dt * 36);
+      }
+
       const isAiming = p.team === 'player' && i === this.activePlayerIndex && this.input.shootHeld && this.ballOwner === p;
       const spd = Math.hypot(p.vx, p.vz);
       if (isAiming) {
@@ -1453,7 +1572,13 @@ export class MagiaSoccerEngine {
   }
 
   private startSlideTackle(p: PlayerEntity, isHuman: boolean): void {
-    if (p.slideTimer > 0 || p.slideCooldown > 0 || p.stunTimer > 0 || this.ballOwner === p) {
+    if (
+      p.slideTimer > 0 ||
+      p.slideCooldown > 0 ||
+      p.stunTimer > 0 ||
+      p.y > 0.35 ||
+      this.ballOwner === p
+    ) {
       return;
     }
 
@@ -1489,7 +1614,7 @@ export class MagiaSoccerEngine {
     if (this.ballPickupLock > 0 || tackler.stunTimer > 0) return;
 
     const owner = this.ballOwner;
-    if (owner && owner.team !== tackler.team) {
+    if (owner && owner.team !== tackler.team && owner.y < 0.85) {
       const distOwner = Math.hypot(tackler.x - owner.x, tackler.z - owner.z);
       const distBall = Math.hypot(tackler.x - this.ballPos.x, tackler.z - this.ballPos.z);
       if (distOwner < 2.05 || distBall < 1.85) {
@@ -1537,6 +1662,7 @@ export class MagiaSoccerEngine {
     const mult =
       (p.dashTimer > 0 ? 1.55 : 1.0) *
       (p.boostTimer > 0 ? 1.28 : 1.0) *
+      (p.y > 0.25 ? (p.isFlying ? 1.24 : 1.08) : 1.0) *
       (p.slowTimer > 0 ? 0.58 : 1.0) *
       (this.ballOwner === p ? 0.92 : 1.0) *
       (isAiming ? 0.35 : 1.0);
@@ -1570,6 +1696,7 @@ export class MagiaSoccerEngine {
     const mult =
       (p.dashTimer > 0 ? 1.48 : 1.0) *
       (p.boostTimer > 0 ? 1.25 : 1.0) *
+      (p.y > 0.25 ? (p.isFlying ? 1.2 : 1.06) : 1.0) *
       (p.slowTimer > 0 ? 0.58 : 1.0) *
       (this.ballOwner === p ? 0.92 : 1.0);
 
@@ -1784,7 +1911,11 @@ export class MagiaSoccerEngine {
 
     outVel.x = (dx / dist) * speed;
     outVel.z = (dz / dist) * speed;
-    outVel.y = Math.max(1.8, (isMagic ? 3.5 : 2.9 * Math.max(0.92, powerFactor * 0.95)) + loftBonus);
+    const baseLoft = (isMagic ? 3.5 : 2.9 * Math.max(0.92, powerFactor * 0.95)) + loftBonus;
+    outVel.y =
+      shooter.y > 0.35
+        ? Math.max(0.55, baseLoft - shooter.y * 0.95)
+        : Math.max(1.8, baseLoft);
   }
 
   private shootBall(shooter: PlayerEntity, powerFactor: number, isMagic: boolean): void {
@@ -1935,6 +2066,7 @@ export class MagiaSoccerEngine {
       for (let j = i + 1; j < this.players.length; j++) {
         const a = this.players[i];
         const b = this.players[j];
+        if (Math.abs(a.y - b.y) > 1.05) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz);
@@ -1975,10 +2107,10 @@ export class MagiaSoccerEngine {
       const fwdZ = Math.cos(owner.yaw);
       this.ballPos.x = owner.x + fwdX * 0.72;
       this.ballPos.z = owner.z + fwdZ * 0.72;
-      this.ballPos.y = BALL_RADIUS;
+      this.ballPos.y = owner.y > 0.05 ? owner.y + BALL_RADIUS + 0.14 : BALL_RADIUS;
       this.ballVel.x = owner.vx;
       this.ballVel.z = owner.vz;
-      this.ballVel.y = 0;
+      this.ballVel.y = owner.vy;
       this.ballMesh.rotation.z -= owner.vx * dt * 1.5;
       this.ballMesh.rotation.x += owner.vz * dt * 1.5;
     } else {
@@ -2048,12 +2180,14 @@ export class MagiaSoccerEngine {
         this.ballVel.x = Math.abs(this.ballVel.x) * 0.78;
       }
 
-      if (this.ballPickupLock <= 0 && this.ballPos.y < 1.9) {
+      if (this.ballPickupLock <= 0) {
         for (let i = 0; i < this.players.length; i++) {
           const p = this.players[i];
           if (p.stunTimer > 0) continue;
+          const verticalDiff = Math.abs(this.ballPos.y - (p.y + BALL_RADIUS));
+          if (verticalDiff > 1.55) continue;
           const dist = Math.hypot(p.x - this.ballPos.x, p.z - this.ballPos.z);
-          const reach = p.role === 'gk' ? 1.45 : 0.96;
+          const reach = p.role === 'gk' ? 1.45 : p.y > 0.2 ? 1.15 : 0.96;
           if (dist < reach) {
             if (p.role === 'gk' && this.ballMagicShotTimer > 0 && Math.random() < 0.35) {
               this.ballVel.y = 3.2;
@@ -2168,8 +2302,16 @@ export class MagiaSoccerEngine {
       const p = this.players[i];
       const rig = p.rig;
 
-      rig.root.position.set(p.x, p.y, p.z);
+      // Keep root on ground so shadow & active ring stay anchored to the pitch
+      rig.root.position.set(p.x, 0, p.z);
       rig.bodyPivot.rotation.y = p.yaw;
+
+      const shadowScale = 1 / (1 + p.y * 0.22);
+      rig.shadowMesh.scale.setScalar(shadowScale);
+      (rig.shadowMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(
+        0.24,
+        0.88 / (1 + p.y * 0.26),
+      );
 
       const speed = Math.hypot(p.vx, p.vz);
       const isMoving = speed > 0.4;
@@ -2179,9 +2321,9 @@ export class MagiaSoccerEngine {
         p.animPhase += dt * 2.2;
       }
 
-      // Articulated 3D kinematics: stride, slide tackle, knee bend, arm swing, kick, cast, wing flap
+      // Articulated 3D kinematics: stride, flight/jump, slide tackle, knee bend, arm swing, kick, cast, wing flap
       if (p.stunTimer > 0) {
-        rig.bodyPivot.position.y = 0;
+        rig.bodyPivot.position.y = p.y;
         rig.torso.rotation.x = 0.12;
         rig.torso.rotation.z = Math.sin(elapsed * 18) * 0.18;
         rig.legL.rotation.x = 0;
@@ -2190,7 +2332,7 @@ export class MagiaSoccerEngine {
         rig.kneeR.rotation.x = 0.2;
       } else if (p.slideTimer > 0) {
         const s = Math.sin((p.slideTimer / 0.44) * Math.PI);
-        rig.bodyPivot.position.y = -0.34 * s;
+        rig.bodyPivot.position.y = p.y - 0.34 * s;
         rig.torso.rotation.x = -0.78 * s;
         rig.torso.rotation.z = 0.14 * s;
         rig.legR.rotation.x = -1.38 * s;
@@ -2202,7 +2344,7 @@ export class MagiaSoccerEngine {
         rig.armL.rotation.x = 0.35 * s;
         rig.armR.rotation.x = -0.25 * s;
       } else if (p.castTimer > 0) {
-        rig.bodyPivot.position.y = 0.32 + Math.sin(elapsed * 14) * 0.06;
+        rig.bodyPivot.position.y = p.y + 0.32 + Math.sin(elapsed * 14) * 0.06;
         rig.torso.rotation.x = -0.15;
         rig.torso.rotation.z = 0;
         rig.armL.rotation.z = -2.4;
@@ -2213,7 +2355,7 @@ export class MagiaSoccerEngine {
         rig.kneeR.rotation.x = 0.3;
       } else if (p.kickTimer > 0) {
         const k = p.kickTimer / 0.36;
-        rig.bodyPivot.position.y = 0.06;
+        rig.bodyPivot.position.y = p.y + 0.06;
         rig.torso.rotation.x = 0.18;
         rig.torso.rotation.z = 0;
         rig.legR.rotation.x = -Math.sin(k * Math.PI) * 1.15;
@@ -2224,6 +2366,20 @@ export class MagiaSoccerEngine {
         rig.armR.rotation.x = 0.55;
         rig.armL.rotation.z = 0;
         rig.armR.rotation.z = 0;
+      } else if (p.y > 0.14) {
+        // Fairy Jump & Wing Flight aerial glide pose
+        const hoverBob = p.isFlying ? Math.sin(elapsed * 10 + i) * 0.05 : 0;
+        rig.bodyPivot.position.y = p.y + hoverBob;
+        rig.torso.rotation.x = p.isFlying ? 0.32 + Math.min(0.22, speed * 0.03) : 0.14;
+        rig.torso.rotation.z = 0;
+        rig.legL.rotation.x = 0.34;
+        rig.legR.rotation.x = 0.18;
+        rig.kneeL.rotation.x = 0.55;
+        rig.kneeR.rotation.x = 0.72;
+        rig.armL.rotation.x = -0.35;
+        rig.armR.rotation.x = -0.35;
+        rig.armL.rotation.z = -0.92;
+        rig.armR.rotation.z = 0.92;
       } else if (isMoving) {
         const stride = Math.sin(p.animPhase);
         const strideAmp = Math.min(0.85, speed * 0.14);
@@ -2253,9 +2409,10 @@ export class MagiaSoccerEngine {
         rig.armR.rotation.z = 0.18;
       }
 
-      // Iridescent wing flutter
-      const wingFreq = p.castTimer > 0 ? 18 : isMoving ? 12 : 5.5;
-      const flap = Math.sin(elapsed * wingFreq + i) * 0.34;
+      // Iridescent wing flutter (faster and wider during fairy flight)
+      const wingFreq = p.isFlying ? 24 : p.castTimer > 0 ? 18 : isMoving ? 12 : 5.5;
+      const wingAmp = p.isFlying ? 0.5 : 0.34;
+      const flap = Math.sin(elapsed * wingFreq + i) * wingAmp;
       rig.wingL.rotation.y = 0.35 + flap;
       rig.wingR.rotation.y = -0.35 - flap;
 
@@ -2272,7 +2429,8 @@ export class MagiaSoccerEngine {
       }
 
       const auraMat = rig.auraMesh.material as THREE.MeshBasicMaterial;
-      auraMat.opacity = p.castTimer > 0 || p.boostTimer > 0 ? 0.34 : 0;
+      auraMat.opacity = p.castTimer > 0 || p.boostTimer > 0 || p.isFlying ? 0.32 : 0;
+      rig.auraMesh.position.y = p.y + 0.95;
       rig.auraMesh.rotation.y = elapsed * 3.0;
     }
 
@@ -2391,6 +2549,9 @@ export class MagiaSoccerEngine {
       slideCooldownRatio: active ? Math.min(1, active.slideCooldown / 1.2) : 0,
       isAimingShot: Boolean(hasBall && this.input.shootHeld),
       shootChargeRatio: hasBall && this.input.shootHeld ? Math.min(1, this.shootChargeTime / 0.85) : 0,
+      canFly: Boolean(active && active.def.faction === 'fairies'),
+      isFlying: Boolean(active && (active.y > 0.12 || active.isFlying)),
+      flightFuel: active ? active.flightFuel : 100,
       bannerText: this.bannerText,
       bannerTone: this.bannerTone,
       isPaused: this.isPaused,

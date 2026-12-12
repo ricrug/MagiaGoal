@@ -126,6 +126,9 @@ export interface LiveMatchHudState {
   slideCooldownRatio: number;
   isAimingShot: boolean;
   shootChargeRatio: number;
+  canFly: boolean;
+  isFlying: boolean;
+  flightFuel: number;
   bannerText: string | null;
   bannerTone: 'goal_player' | 'goal_ai' | 'magic' | 'info';
   isPaused: boolean;

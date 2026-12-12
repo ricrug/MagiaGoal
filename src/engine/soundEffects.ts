@@ -535,6 +535,66 @@ class ArcadeSoundEngine {
     chime.start(now + 0.02);
     chime.stop(now + 0.15);
   }
+
+  public playJump(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    // Airy upward wing lift whoosh
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(1850, now + 0.18);
+    filter.Q.value = 1.4;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.075, now + 0.03);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.compressor);
+    src.start(now);
+    src.stop(now + 0.24);
+
+    // Light fairy wing sparkle chime
+    const osc = ctx.createOscillator();
+    const oGain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(440, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.15);
+    oGain.gain.setValueAtTime(0.055, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(oGain);
+    oGain.connect(this.compressor);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  public playWingFlutter(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(980, now);
+    filter.frequency.exponentialRampToValueAtTime(1420, now + 0.09);
+    filter.Q.value = 1.8;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.032, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.compressor);
+    src.start(now);
+    src.stop(now + 0.12);
+  }
 }
 
 export const soundEngine = new ArcadeSoundEngine();

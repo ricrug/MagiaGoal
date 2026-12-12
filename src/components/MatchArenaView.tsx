@@ -47,6 +47,9 @@ export function MatchArenaView({
     slideCooldownRatio: 0,
     isAimingShot: false,
     shootChargeRatio: 0,
+    canFly: config.faction === 'fairies',
+    isFlying: false,
+    flightFuel: 100,
     bannerText: null,
     bannerTone: 'info',
     isPaused: false,
@@ -110,7 +113,10 @@ export function MatchArenaView({
 
       const engine = engineRef.current;
       if (!engine) return;
-      if (e.code === 'KeyJ' || e.code === 'Space') engine.triggerPass();
+      if (e.code === 'KeyJ') engine.triggerPass();
+      if ((e.code === 'Space' || e.code === 'KeyV') && !e.repeat) {
+        engine.setFlyHeld(true);
+      }
       if ((e.code === 'KeyK' || e.code === 'Enter') && !e.repeat) {
         engine.setShootHeld(true);
       }
@@ -128,11 +134,15 @@ export function MatchArenaView({
       if (e.code === 'KeyK' || e.code === 'Enter') {
         engineRef.current?.setShootHeld(false);
       }
+      if (e.code === 'Space' || e.code === 'KeyV') {
+        engineRef.current?.setFlyHeld(false);
+      }
     };
 
     const onBlur = () => {
       keysRef.current.clear();
       engineRef.current?.setShootHeld(false);
+      engineRef.current?.setFlyHeld(false);
       syncMovementToEngine();
     };
 
@@ -289,6 +299,9 @@ export function MatchArenaView({
             slideCooldownRatio={hud.slideCooldownRatio}
             isAimingShot={hud.isAimingShot}
             shootChargeRatio={hud.shootChargeRatio}
+            canFly={hud.canFly}
+            isFlying={hud.isFlying}
+            flightFuel={hud.flightFuel}
             magicCharge={hud.playerMagicCharge}
             powerName={hud.activePowerName}
             onMove={(x, y) => {
@@ -301,6 +314,8 @@ export function MatchArenaView({
             onSlide={() => engineRef.current?.triggerSlide()}
             onDash={() => engineRef.current?.triggerDash()}
             onMagic={() => engineRef.current?.triggerMagic()}
+            onFlyStart={() => engineRef.current?.setFlyHeld(true)}
+            onFlyEnd={() => engineRef.current?.setFlyHeld(false)}
           />
         </>
       )}
@@ -315,11 +330,16 @@ export function MatchArenaView({
             <div className="mt-4 rounded-xl border border-white/10 bg-[#0b0d1c] p-3.5 text-xs text-slate-300">
               <p className="font-semibold text-white">Comandi in Campo</p>
               <p className="mt-1.5">
-                <span className="text-pink-300">Con palla:</span> Passa (J) · Tieni Tira (K) + direzioni per mirare la traiettoria · Magia (E)
+                <span className="text-pink-300">Con palla:</span> Passa (J) · Tieni Tira (K) + direzioni per mirare · Magia (E)
               </p>
               <p className="mt-1">
                 <span className="text-emerald-300">Senza palla:</span> Scivolata (K / F) per rubare palla · Cambia (J) · Scatto (Shift)
               </p>
+              {hud.canFly && (
+                <p className="mt-1">
+                  <span className="text-sky-300">Ali Fate:</span> Tocca Spazio / V per saltare, tieni premuto per volare
+                </p>
+              )}
             </div>
 
             <div className="mt-5 flex flex-col gap-3">

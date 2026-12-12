@@ -87,7 +87,7 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "52cc65977a92e396b25b5653f8f2c5f6"
   }, {
     "url": "index.html",
-    "revision": "2f8d68e7b27569e4f9bdaa30e7c76f26"
+    "revision": "20371e8d31653a493e8ed58e3a023115"
   }, {
     "url": "icon.svg",
     "revision": "b2f34ed68123dc575279df3c266a751f"
@@ -110,10 +110,10 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/index-CmHPbswS.css",
+    "url": "assets/index-DT4MBeRM.css",
     "revision": null
   }, {
-    "url": "assets/index-BvuGBREe.js",
+    "url": "assets/index-Cm7e-zgJ.js",
     "revision": null
   }, {
     "url": "assets/arena_nubiluna_citadel-CIn2v6VK.jpg",

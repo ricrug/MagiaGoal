@@ -657,11 +657,11 @@ export function MatchSetupPanel({
 
         <div className="mt-6 grid grid-cols-1 gap-4 border-t border-white/10 pt-5 md:grid-cols-2">
           <div className="rounded-xl border border-white/10 bg-[#080914] p-4">
-            <p className="text-xs font-semibold text-pink-300">In Attacco (con la palla)</p>
+            <p className="text-xs font-semibold text-pink-300">In Attacco &amp; Volo delle Fate</p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              Muoviti con WASD / Frecce o joystick · Passa (J / Spazio) · Tieni premuto{' '}
+              Muoviti con WASD / Frecce o joystick · Passa (J) · Tieni premuto{' '}
               <span className="font-semibold text-white">Tira (K)</span> per vedere e orientare la
-              traiettoria, poi rilascia · Magia (E).
+              traiettoria · Con le Fate usa <span className="font-semibold text-sky-300">Salta/Volo (Spazio o V)</span> per superare le scivolate o volare · Magia (E).
             </p>
           </div>
           <div className="rounded-xl border border-white/10 bg-[#080914] p-4">
@@ -670,8 +670,8 @@ export function MatchSetupPanel({
             </p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
               Premi <span className="font-semibold text-white">Scivolata (K o F)</span> vicino
-              all’avversaria per eseguire un contrasto in scivolata e rubare palla, oppure usa
-              Scatto (Shift) e Cambia (J).
+              all’avversaria per eseguire un contrasto in scivolata e rubare palla, usa Scatto (Shift)
+              o intercetta i palloni alti in volo.
             </p>
           </div>
         </div>
