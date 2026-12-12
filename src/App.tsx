@@ -19,6 +19,7 @@ import {
   createTournament,
   getOpponentForFixture,
   getPlayerCurrentFixture,
+  ROUND_INTENSITY_META,
   ROUND_LABELS,
   syncPlayerTeamInTournament,
 } from './data/tournamentData';
@@ -130,7 +131,9 @@ function MagiaGoalApp() {
 
     justWonTournamentRef.current = false;
     setActiveTournamentMatch({
+      round: tournament.currentRound,
       roundLabel: ROUND_LABELS[tournament.currentRound],
+      intensityLabel: ROUND_INTENSITY_META[tournament.currentRound].label,
       opponent,
       stadiumId: fixture.stadiumId,
       isKnockout: true,

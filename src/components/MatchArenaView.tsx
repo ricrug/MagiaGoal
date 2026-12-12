@@ -312,7 +312,7 @@ export function MatchArenaView({
           <div className="hidden items-center gap-2 rounded-xl border border-white/15 bg-[#0b0d1c]/88 px-3 py-2 text-xs text-slate-200 md:flex">
             {tournamentMatch ? (
               <>
-                <span className="font-semibold text-amber-300">{tournamentMatch.roundLabel}</span>
+                <span className="font-semibold text-amber-300">{tournamentMatch.intensityLabel}</span>
                 <span className="text-slate-500">·</span>
               </>
             ) : (

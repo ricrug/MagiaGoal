@@ -4,6 +4,7 @@ import {
   getOpponentForFixture,
   getPlayerCurrentFixture,
   PLAYER_TOURNAMENT_TEAM_ID,
+  ROUND_INTENSITY_META,
   ROUND_LABELS,
 } from '../data/tournamentData';
 import type { TeamCustomization, TournamentFixture, TournamentState } from '../types/game';
@@ -184,10 +185,29 @@ export function TournamentPanel({
         {tournament.status === 'active' && nextFixture && nextOpponent && nextStadium && (
           <div className="mt-6 grid gap-4 rounded-xl border border-white/10 bg-[#0b0d1c] p-4 sm:p-5 lg:grid-cols-[1.4fr_1fr]">
             <div className="flex flex-col justify-between gap-4">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
-                <span className="text-amber-300">{ROUND_LABELS[tournament.currentRound]}</span>
-                <span>·</span>
-                <span>Gara Secca con Golden Goal</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-400">
+                <div className="flex items-center gap-2">
+                  <span className="text-amber-300">{ROUND_LABELS[tournament.currentRound]}</span>
+                  <span>·</span>
+                  <span>{ROUND_INTENSITY_META[tournament.currentRound].label}</span>
+                </div>
+                <div
+                  className="flex items-center gap-1"
+                  title={ROUND_INTENSITY_META[tournament.currentRound].desc}
+                >
+                  {[1, 2, 3, 4].map((lvl) => (
+                    <span
+                      key={lvl}
+                      className={`h-2 w-4 rounded-xs ${
+                        lvl <= ROUND_INTENSITY_META[tournament.currentRound].level
+                          ? tournament.currentRound === 3
+                            ? 'bg-amber-400'
+                            : 'bg-pink-500'
+                          : 'bg-white/12'
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-4">

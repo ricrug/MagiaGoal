@@ -17,6 +17,32 @@ export const ROUND_LABELS: Record<0 | 1 | 2 | 3, string> = {
   3: 'Finale',
 };
 
+export const ROUND_INTENSITY_META: Record<
+  0 | 1 | 2 | 3,
+  { level: number; label: string; desc: string }
+> = {
+  0: {
+    level: 1,
+    label: 'Difficoltà I · Ottavi',
+    desc: 'Ritmo controllato per entrare nel torneo',
+  },
+  1: {
+    level: 2,
+    label: 'Difficoltà II · Quarti',
+    desc: 'Avversarie più rapide, pressing e scivolate attive',
+  },
+  2: {
+    level: 3,
+    label: 'Difficoltà III · Semifinale',
+    desc: 'Portieri reattivi, tiri agli angoli e magie frequenti',
+  },
+  3: {
+    level: 4,
+    label: 'Difficoltà Massima · Finale',
+    desc: 'Intensità leggendaria per la conquista della Coppa',
+  },
+};
+
 export const TOURNAMENT_CLUBS: TournamentTeam[] = [
   {
     id: 'club_alba_altea',
@@ -227,12 +253,38 @@ export function createTournament(
   championshipsWon = 0,
 ): TournamentState {
   const playerTeam = buildPlayerTournamentTeam(config);
-  const shuffledOpponents = shuffleClubs(TOURNAMENT_CLUBS);
+  // Seed clubs by rating so the Ottavi start accessible while the strongest titans lurk in Quarti, Semifinali & Finale
+  const sortedByRating = [...TOURNAMENT_CLUBS].sort((a, b) => a.rating - b.rating);
+  const tier1 = shuffleClubs(sortedByRating.slice(0, 5)); // 80-84 (ideal first-round rivals)
+  const tier2 = shuffleClubs(sortedByRating.slice(5, 11)); // 85-90 (mid-bracket rivals)
+  const tier3 = shuffleClubs(sortedByRating.slice(11)); // 91-94 (4 elite titans placed in separate quarters!)
+
+  const playerFirstOpponent = tier1[0];
+  const remainingPool = shuffleClubs([...tier1.slice(1), ...tier2]);
+  // Build 8 Ottavi matchups (16 slots) distributing the 4 top titans into separate quarters (slots 1, 3, 5, 7)
+  const seededLineup: TournamentTeam[] = [
+    playerTeam,
+    playerFirstOpponent,
+    tier3[0],
+    remainingPool[0],
+    remainingPool[1],
+    remainingPool[2],
+    tier3[1],
+    remainingPool[3],
+    remainingPool[4],
+    remainingPool[5],
+    tier3[2],
+    remainingPool[6],
+    remainingPool[7],
+    remainingPool[8],
+    tier3[3],
+    remainingPool[9],
+  ];
 
   const teams: Record<string, TournamentTeam> = {
     [playerTeam.id]: playerTeam,
   };
-  for (const club of shuffledOpponents) {
+  for (const club of TOURNAMENT_CLUBS) {
     teams[club.id] = club;
   }
 
@@ -240,7 +292,6 @@ export function createTournament(
   const fixtures: TournamentFixture[] = [];
 
   // Round 0: Ottavi di Finale (16 teams -> 8 matches)
-  const seededLineup = [playerTeam, ...shuffledOpponents];
   for (let slot = 0; slot < 8; slot++) {
     const home = seededLineup[slot * 2];
     const away = seededLineup[slot * 2 + 1];

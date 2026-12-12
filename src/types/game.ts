@@ -199,7 +199,9 @@ export interface TournamentState {
 }
 
 export interface TournamentMatchContext {
+  round: 0 | 1 | 2 | 3;
   roundLabel: string;
+  intensityLabel: string;
   opponent: TournamentTeam;
   stadiumId: StadiumId;
   isKnockout: boolean;
