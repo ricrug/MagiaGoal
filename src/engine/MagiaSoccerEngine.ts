@@ -74,6 +74,7 @@ interface PlayerEntity {
   diveCooldown: number;
   diveDirZ: number;
   gkHoldTimer: number;
+  gkRushCooldown: number;
   gkAction: 'none' | 'dive' | 'smother' | 'punch' | 'throw' | 'dropkick';
   gkActionTimer: number;
   gkActionMaxTime: number;
@@ -622,6 +623,10 @@ export class MagiaSoccerEngine {
   private ballPickupLock = 0;
   private ballMagicShotTimer = 0;
   private ballMagicColor = new THREE.Color('#fb7185');
+
+  // Zero-GC scratch buffers for Tactical AI (Context Steering & Support Spots)
+  private aiSpotScratch = { x: 0, z: 0 };
+  private aiSteerScratch = { x: 0, z: 0 };
 
   private particleInstanced!: THREE.InstancedMesh;
   private particlePool: ParticleSlot[] = [];
@@ -2151,6 +2156,7 @@ export class MagiaSoccerEngine {
         diveCooldown: 0,
         diveDirZ: 1,
         gkHoldTimer: 0,
+        gkRushCooldown: 0,
         gkAction: 'none',
         gkActionTimer: 0,
         gkActionMaxTime: 0.45,
@@ -2227,6 +2233,7 @@ export class MagiaSoccerEngine {
         diveCooldown: 0,
         diveDirZ: 1,
         gkHoldTimer: 0,
+        gkRushCooldown: 0,
         gkAction: 'none',
         gkActionTimer: 0,
         gkActionMaxTime: 0.45,
@@ -2373,6 +2380,7 @@ export class MagiaSoccerEngine {
       p.diveCooldown = 0;
       p.diveDirZ = 1;
       p.gkHoldTimer = 0;
+      p.gkRushCooldown = 0;
       p.gkAction = 'none';
       p.gkActionTimer = 0;
       p.yaw = p.team === 'player' ? Math.PI / 2 : -Math.PI / 2;
@@ -2603,6 +2611,7 @@ export class MagiaSoccerEngine {
       p.diveTimer = Math.max(0, p.diveTimer - dt);
       p.diveCooldown = Math.max(0, p.diveCooldown - dt);
       p.gkHoldTimer = Math.max(0, p.gkHoldTimer - dt);
+      p.gkRushCooldown = Math.max(0, p.gkRushCooldown - dt);
       if (p.gkActionTimer > 0) {
         p.gkActionTimer = Math.max(0, p.gkActionTimer - dt);
         if (p.gkActionTimer === 0) {
@@ -2633,6 +2642,11 @@ export class MagiaSoccerEngine {
         if (Math.random() < 0.55) {
           this.spawnParticles(p.x, p.y + 0.55, p.z, p.def.wingColor, 1, 2.2, 0.72);
         }
+        this.checkGoalkeeperAerialClash(p);
+      } else if (p.role === 'gk' && p.gkAction === 'punch' && p.gkActionTimer > 0) {
+        // Active goalkeeper aerial box intercept / fist punch against airborne attacker or cross
+        this.controlAiPlayer(p, dt);
+        this.checkGoalkeeperAerialClash(p);
       } else if (p.slideTimer > 0) {
         const slideSpeed = (p.slideTimer / 0.44) * 11.4 + 2.2;
         p.vx = p.slideDirX * slideSpeed;
@@ -2679,12 +2693,27 @@ export class MagiaSoccerEngine {
             Math.hypot(other.x - p.x, other.z - p.z) < 3.4,
         );
 
-      const aiChallengesAirCarrier =
-        p.role !== 'gk' &&
+      const ownGoalXForGk = p.team === 'player' ? -PITCH_HALF_W : PITCH_HALF_W;
+      const gkFrontDir = p.team === 'player' ? 1 : -1;
+      const ballDistToOwnLine = (this.ballPos.x - ownGoalXForGk) * gkFrontDir;
+
+      const gkChallengesAirCarrier =
+        p.role === 'gk' &&
         this.ballOwner !== null &&
         this.ballOwner.team !== p.team &&
-        this.ballOwner.y > 0.55 &&
-        Math.hypot(this.ballOwner.x - p.x, this.ballOwner.z - p.z) < 3.8;
+        this.ballOwner.y > 0.42 &&
+        ballDistToOwnLine > 0.3 &&
+        ballDistToOwnLine < 7.2 &&
+        Math.abs(this.ballPos.z) < 5.4 &&
+        Math.hypot(this.ballOwner.x - p.x, this.ballOwner.z - p.z) < 4.4;
+
+      const aiChallengesAirCarrier =
+        (p.role !== 'gk' &&
+          this.ballOwner !== null &&
+          this.ballOwner.team !== p.team &&
+          this.ballOwner.y > 0.55 &&
+          Math.hypot(this.ballOwner.x - p.x, this.ballOwner.z - p.z) < 3.8) ||
+        gkChallengesAirCarrier;
 
       const aiAthleticHop =
         p.team === 'ai' &&
@@ -2707,26 +2736,36 @@ export class MagiaSoccerEngine {
       const wantsFly =
         p.stunTimer <= 0 &&
         p.slideTimer <= 0 &&
-        (isHumanControlled ? this.input.flyHeld : aiWantsAerial && p.flightFuel > 24);
+        (isHumanControlled ? this.input.flyHeld : aiWantsAerial && p.flightFuel > 20);
 
       if (wantsFly && p.flightFuel > 0) {
         if (p.y <= 0.05 && p.vy <= 0 && p.flightFuel >= 10) {
-          p.vy = p.role === 'gk' ? 8.85 : 8.95;
+          if (p.role === 'gk' && gkChallengesAirCarrier && this.ballOwner) {
+            p.vy = THREE.MathUtils.clamp(7.4 + this.ballOwner.y * 1.45, 7.8, 10.6);
+            p.gkAction = 'punch';
+            p.gkActionTimer = 0.52;
+            p.gkActionMaxTime = 0.52;
+          } else {
+            p.vy = p.role === 'gk' ? 8.85 : 8.95;
+          }
           p.y = 0.07;
           p.flightFuel = Math.max(0, p.flightFuel - 8);
           p.isFlying = true;
           p.flutterSoundTimer = 0.26;
           if (isHumanControlled || distToBall < 9) soundEngine.playJump();
           this.spawnParticles(p.x, 0.45, p.z, p.def.wingColor, 10, 4.2, 0.85);
-        } else if (p.y > 0.05 && p.role !== 'gk') {
+        } else if (p.y > 0.05 && (p.role !== 'gk' || gkChallengesAirCarrier)) {
           p.isFlying = true;
-          p.flightFuel = Math.max(0, p.flightFuel - dt * 26);
-          const targetHoverY = 2.6;
+          p.flightFuel = Math.max(0, p.flightFuel - dt * (p.role === 'gk' ? 38 : 26));
+          const targetHoverY =
+            p.role === 'gk' && this.ballOwner
+              ? THREE.MathUtils.clamp(this.ballOwner.y + 0.15, 1.15, 2.8)
+              : 2.6;
           const targetVy =
             p.y < targetHoverY
-              ? THREE.MathUtils.clamp((targetHoverY - p.y) * 3.9, 0.75, 6.4)
-              : -0.32;
-          p.vy = THREE.MathUtils.damp(p.vy, targetVy, 6.5, dt);
+              ? THREE.MathUtils.clamp((targetHoverY - p.y) * 4.2, 0.75, 6.8)
+              : -0.35;
+          p.vy = THREE.MathUtils.damp(p.vy, targetVy, 6.8, dt);
           p.flutterSoundTimer -= dt;
           if (p.flutterSoundTimer <= 0) {
             p.flutterSoundTimer = 0.28;
@@ -2738,6 +2777,10 @@ export class MagiaSoccerEngine {
         }
       } else {
         p.isFlying = false;
+      }
+
+      if (p.role === 'gk' && p.stunTimer <= 0 && this.ballOwner && this.ballOwner.team !== p.team && this.ballOwner.y > 0.35) {
+        this.checkGoalkeeperAerialClash(p);
       }
 
       if (p.y > 0 || p.vy !== 0) {
@@ -3071,6 +3114,427 @@ export class MagiaSoccerEngine {
     }
   }
 
+  /**
+   * Resolves 3D mid-air clashes when a jumping or flying attacker enters the goalkeeper's reach.
+   * Uses true vertical glove reach (overhead arms + jump/wing altitude) so flying players can
+   * cleanly vault over a grounded keeper if high enough, while an intercepting keeper can punch
+   * or catch the ball in mid-air with realistic physical recoil.
+   */
+  private checkGoalkeeperAerialClash(gk: PlayerEntity): void {
+    if (this.ballPickupLock > 0 || gk.stunTimer > 0) return;
+
+    const owner = this.ballOwner;
+    if (!owner || owner.team === gk.team || owner.y <= 0.32) return;
+
+    const frontDir = gk.team === 'player' ? 1 : -1;
+    const horizDist = Math.hypot(gk.x - owner.x, gk.z - owner.z);
+    const ballDist = Math.hypot(gk.x - this.ballPos.x, gk.z - this.ballPos.z);
+    const reachXZ = gk.gkAction === 'punch' || gk.diveTimer > 0 ? 2.15 : 1.75;
+    if (horizDist > reachXZ && ballDist > reachXZ - 0.15) return;
+
+    const ballY = owner.y + BALL_RADIUS + 0.14;
+    const isAirIntercept = gk.y > 0.28 || gk.gkAction === 'punch' || gk.diveTimer > 0;
+    const gkHandTopY = gk.y + (isAirIntercept ? 2.48 : 2.05);
+    const gkLowY = Math.max(0, gk.y - 0.35);
+
+    // If the flying attacker is clearly soaring above the keeper's outstretched gloves, they vault cleanly over!
+    if (ballY > gkHandTopY + 0.28) return;
+    if (ballY < gkLowY) return;
+
+    const aiScale = this.getTournamentAiScale();
+    const gkSkill =
+      gk.team === 'player'
+        ? 1.08
+        : (this.config.difficulty === 'leggenda'
+            ? 1.16
+            : this.config.difficulty === 'incantatore'
+            ? 1.04
+            : 0.9) * aiScale.gkReflexMult;
+
+    // Height & momentum duel score
+    const heightDiff = owner.y - gk.y; // > 0 means attacker is higher
+    const ownerSpeed = Math.hypot(owner.vx, owner.vz);
+    const gkWinProb = THREE.MathUtils.clamp(
+      (isAirIntercept ? 0.82 : 0.56) * gkSkill -
+        Math.max(0, heightDiff - 0.45) * 0.28 -
+        (owner.dashTimer > 0 ? 0.12 : 0) -
+        (owner.boostTimer > 0 ? 0.1 : 0),
+      0.24,
+      0.94,
+    );
+
+    const sideSign =
+      Math.abs(owner.z - gk.z) > 0.2
+        ? Math.sign(owner.z - gk.z)
+        : Math.abs(owner.z) > 0.3
+        ? Math.sign(owner.z)
+        : Math.random() < 0.5
+        ? -1
+        : 1;
+
+    if (Math.random() < gkWinProb) {
+      // Keeper wins the aerial clash!
+      const canCleanCatch = ownerSpeed < 4.8 && owner.y < 1.25 && gk.y <= 0.8;
+
+      // Realistic mid-air collision knockback on attacker (prevents clipping straight into the net)
+      owner.vx = frontDir * (canCleanCatch ? 4.2 : 6.0);
+      owner.vz = owner.vz * 0.3 + sideSign * 3.2;
+      owner.vy = Math.max(owner.vy * 0.35, 2.3);
+      owner.isFlying = false;
+      owner.flightFuel = Math.max(0, owner.flightFuel - 30);
+      owner.stunTimer = Math.max(owner.stunTimer, canCleanCatch ? 0.48 : 0.58);
+      owner.x = THREE.MathUtils.clamp(gk.x + frontDir * 1.45, -PITCH_HALF_W + 1.2, PITCH_HALF_W - 1.2);
+
+      if (canCleanCatch) {
+        this.ballOwner = gk;
+        this.ballMagicShotTimer = 0;
+        this.ballPickupLock = 0.38;
+        gk.gkHoldTimer = 0.52;
+        gk.gkAction = 'none';
+        gk.gkActionTimer = 0;
+        soundEngine.playSave(true);
+        this.spawnParticles(this.ballPos.x, ballY, this.ballPos.z, '#38bdf8', 22, 6.2, 1.05);
+        this.bannerText = `PRESA IN VOLO DI ${gk.def.name.toUpperCase()}!`;
+        this.bannerTone = 'magic';
+        this.bannerTimer = 1.25;
+      } else {
+        // Explosive fist punch-out clearing the ball out of the danger zone
+        this.ballOwner = null;
+        this.ballMagicShotTimer = 0;
+        this.ballPickupLock = 0.34;
+        this.ballPos.x = gk.x + frontDir * 0.95;
+        this.ballPos.y = Math.max(1.35, ballY);
+        this.ballPos.z = owner.z;
+        this.ballVel.x = frontDir * (13.8 + Math.random() * 3.4);
+        this.ballVel.z = sideSign * (5.2 + Math.random() * 3.4);
+        this.ballVel.y = 5.6 + Math.random() * 2.1;
+        gk.gkAction = 'punch';
+        gk.gkActionTimer = 0.42;
+        gk.gkActionMaxTime = 0.42;
+        gk.gkRushCooldown = Math.max(gk.gkRushCooldown, 4.5);
+        soundEngine.playSave(true);
+        this.spawnParticles(this.ballPos.x, ballY, this.ballPos.z, '#fde047', 26, 7.0, 1.15);
+        this.bannerText = `CONTRASTO AEREO DI ${gk.def.name.toUpperCase()}!`;
+        this.bannerTone = 'magic';
+        this.bannerTimer = 1.3;
+      }
+    } else {
+      // Attacker narrowly powers through glancing contact in mid-air (avoid per-frame collision spam)
+      this.ballPickupLock = 0.32;
+      owner.vx = owner.vx * 0.72;
+      owner.vz += sideSign * 1.6;
+      gk.vx = -frontDir * 1.4;
+      gk.gkAction = 'punch';
+      gk.gkActionTimer = 0.32;
+      gk.gkActionMaxTime = 0.32;
+      soundEngine.playBounce(0.42);
+      this.spawnParticles(this.ballPos.x, ballY, this.ballPos.z, '#e0f2fe', 12, 4.5, 0.85);
+    }
+  }
+
+  /**
+   * Passing/shooting lane clearance evaluator (0 = blocked by opponent, 1 = wide open).
+   * Projects opposing players onto segment A -> B with zero heap allocations.
+   */
+  private evaluatePassingLane(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    defendingTeam: 'player' | 'ai',
+    ignoreGk = false,
+  ): number {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 0.25) return 1;
+    const len = Math.sqrt(lenSq);
+    let clearance = 1.0;
+
+    for (let i = 0; i < this.players.length; i++) {
+      const opp = this.players[i];
+      if (opp.team !== defendingTeam || opp.stunTimer > 0.2) continue;
+      if (ignoreGk && opp.role === 'gk') continue;
+      const apx = opp.x - ax;
+      const apz = opp.z - az;
+      const t = (apx * abx + apz * abz) / lenSq;
+      if (t < 0.05 || t > 0.96) continue;
+      const projX = ax + abx * t;
+      const projZ = az + abz * t;
+      const perpDist = Math.hypot(opp.x - projX, opp.z - projZ);
+      // Cone widens slightly farther down the lane so defenders near target matter more
+      const dangerRadius = 1.45 + t * Math.min(1.85, len * 0.08);
+      if (perpDist < dangerRadius) {
+        const localClear = THREE.MathUtils.clamp((perpDist - 0.55) / (dangerRadius - 0.55), 0, 1);
+        if (localClear < clearance) clearance = localClear;
+      }
+    }
+
+    if (this.hazard.active && this.hazard.warmupTimer <= 0.2) {
+      const apx = this.hazard.x - ax;
+      const apz = this.hazard.z - az;
+      const t = (apx * abx + apz * abz) / lenSq;
+      if (t > 0.05 && t < 0.95) {
+        const perpDist = Math.hypot(this.hazard.x - (ax + abx * t), this.hazard.z - (az + abz * t));
+        if (perpDist < 2.2) {
+          clearance = Math.min(clearance, 0.35);
+        }
+      }
+    }
+
+    return clearance;
+  }
+
+  /**
+   * Context Steering for AI ball carriers: evaluates 7 candidate angles balancing
+   * Interest Map (toward goal & prime shooting pocket) minus Danger Map (defenders,
+   * sidelines, and active field hazards). Zero-GC.
+   */
+  private computeDribbleSteering(
+    p: PlayerEntity,
+    goalX: number,
+    attackDir: number,
+    out: { x: number; z: number },
+  ): { nearestThreat: number; openAhead: number } {
+    const oppTeam: 'player' | 'ai' = p.team === 'player' ? 'ai' : 'player';
+    const aimGoalZ = THREE.MathUtils.clamp(p.z * 0.42, -2.8, 2.8);
+    const toGoalX = goalX - p.x;
+    const toGoalZ = aimGoalZ - p.z;
+    const baseAngle = Math.atan2(toGoalZ, toGoalX);
+
+    let nearestThreat = 99;
+    for (let i = 0; i < this.players.length; i++) {
+      const o = this.players[i];
+      if (o.team !== oppTeam || o.stunTimer > 0.2) continue;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d < nearestThreat) nearestThreat = d;
+    }
+
+    let bestScore = -999;
+    let bestDirX = attackDir;
+    let bestDirZ = 0;
+
+    // 7 candidate rays from -72 deg to +72 deg around goal direction
+    for (let ray = -3; ray <= 3; ray++) {
+      const ang = baseAngle + ray * 0.42; // ~24 deg step
+      const dirX = Math.cos(ang);
+      const dirZ = Math.sin(ang);
+
+      // Interest: prefer progressing toward goal & cutting inside if near sidelines
+      let score = 1.6 - Math.abs(ray) * 0.24;
+      score += dirX * attackDir * 0.85;
+      if (Math.abs(p.z) > 8.5 && dirZ * Math.sign(p.z) < 0) {
+        score += 0.55; // Cut back inside from wing
+      }
+
+      // Sideline & endline boundary danger
+      const probeX = p.x + dirX * 4.2;
+      const probeZ = p.z + dirZ * 4.2;
+      if (Math.abs(probeZ) > PITCH_HALF_D - 1.6) score -= 2.4;
+      if (probeX * attackDir > PITCH_HALF_W - 1.6 || probeX * attackDir < -PITCH_HALF_W + 2.2) {
+        score -= 1.8;
+      }
+
+      // Opponent danger map along this steering ray
+      for (let i = 0; i < this.players.length; i++) {
+        const o = this.players[i];
+        if (o.team !== oppTeam || o.stunTimer > 0.25) continue;
+        const ox = o.x - p.x;
+        const oz = o.z - p.z;
+        const dist = Math.hypot(ox, oz);
+        if (dist > 7.5 || dist < 0.01) continue;
+        const align = (ox / dist) * dirX + (oz / dist) * dirZ;
+        if (align > 0.12) {
+          const proximity = (7.5 - dist) / 7.5;
+          score -= align * align * proximity * (o.role === 'gk' ? 1.8 : 3.2);
+        }
+      }
+
+      // Avoid active field hazards (snatcher monster / chaos spell)
+      if (this.hazard.active) {
+        const hx = this.hazard.x - p.x;
+        const hz = this.hazard.z - p.z;
+        const hDist = Math.hypot(hx, hz);
+        if (hDist < 7.0 && hDist > 0.01) {
+          const hAlign = (hx / hDist) * dirX + (hz / hDist) * dirZ;
+          if (hAlign > 0.1) {
+            score -= hAlign * ((7.0 - hDist) / 7.0) * 3.5;
+          }
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestDirX = dirX;
+        bestDirZ = dirZ;
+      }
+    }
+
+    out.x = THREE.MathUtils.clamp(p.x + bestDirX * 5.2, -PITCH_HALF_W + 1.8, PITCH_HALF_W - 1.8);
+    out.z = THREE.MathUtils.clamp(p.z + bestDirZ * 5.2, -PITCH_HALF_D + 1.6, PITCH_HALF_D - 1.6);
+    const openAhead = THREE.MathUtils.clamp((bestScore + 1.2) / 3.4, 0, 1);
+    return { nearestThreat, openAhead };
+  }
+
+  /**
+   * Support Spot Calculator for off-ball attacking teammates:
+   * Evaluates 5 dynamic tactical spots (wing run, opposite back-post, central pocket,
+   * wide overlap, deep support) using passing-lane clearance, open space, and spacing.
+   */
+  private computeBestSupportSpot(
+    p: PlayerEntity,
+    carrier: PlayerEntity,
+    attackDir: number,
+    out: { x: number; z: number },
+  ): void {
+    const oppTeam: 'player' | 'ai' = p.team === 'player' ? 'ai' : 'player';
+    const oppSideZ = carrier.z >= 0 ? -1 : 1;
+    const homeSign = p.homeZ >= 0 ? 1 : -1;
+    const roleAdvance = p.role === 'fwd' ? 10.5 : p.role === 'mid' ? 5.2 : -3.8;
+
+    let bestScore = -999;
+    let bestX = p.homeX;
+    let bestZ = p.homeZ;
+
+    for (let s = 0; s < 5; s++) {
+      let cx = carrier.x + attackDir * roleAdvance;
+      let cz = p.homeZ;
+
+      if (s === 0) {
+        // Forward diagonal run on natural channel
+        cx = carrier.x + attackDir * (roleAdvance + 2.2);
+        cz = p.homeZ * 0.92;
+      } else if (s === 1) {
+        // Opposite wing / back-post switch run
+        cx = carrier.x + attackDir * (p.role === 'def' ? 1.0 : 8.5);
+        cz = oppSideZ * 6.8;
+      } else if (s === 2) {
+        // Central attacking pocket / edge of penalty area
+        cx = carrier.x + attackDir * (p.role === 'fwd' ? 9.5 : 4.2);
+        cz = THREE.MathUtils.clamp(-carrier.z * 0.35, -3.4, 3.4);
+      } else if (s === 3) {
+        // Wide touchline overlap to stretch defense
+        cx = carrier.x + attackDir * (p.role === 'def' ? 2.8 : 6.2);
+        cz = homeSign * 10.2;
+      } else {
+        // Safe recycling / deep support pivot (defensive balance)
+        cx = carrier.x - attackDir * (p.role === 'def' ? 6.5 : 3.2);
+        cz = THREE.MathUtils.clamp(p.homeZ * 0.7 - carrier.z * 0.25, -8.5, 8.5);
+      }
+
+      cx = THREE.MathUtils.clamp(cx, -PITCH_HALF_W + 3.8, PITCH_HALF_W - 3.8);
+      cz = THREE.MathUtils.clamp(cz, -PITCH_HALF_D + 2.0, PITCH_HALF_D - 2.0);
+
+      // Don't stray too deep into attack if defender
+      if (p.role === 'def' && cx * attackDir > 11.5) {
+        cx = 11.5 * attackDir;
+      }
+
+      const distToCarrier = Math.hypot(cx - carrier.x, cz - carrier.z);
+      if (distToCarrier < 3.6) continue;
+
+      // 1. Passing lane clearance from ball carrier
+      const laneClear = this.evaluatePassingLane(carrier.x, carrier.z, cx, cz, oppTeam, true);
+
+      // 2. Open space from nearest opposing defender
+      let minOppDist = 12;
+      for (let i = 0; i < this.players.length; i++) {
+        const o = this.players[i];
+        if (o.team !== oppTeam) continue;
+        const d = Math.hypot(o.x - cx, o.z - cz);
+        if (d < minOppDist) minOppDist = d;
+      }
+
+      // 3. Anti-clumping spacing from other friendly teammates
+      let clumpPenalty = 0;
+      for (let i = 0; i < this.players.length; i++) {
+        const mate = this.players[i];
+        if (mate.team !== p.team || mate.id === p.id || mate.role === 'gk') continue;
+        const d = Math.hypot(mate.x - cx, mate.z - cz);
+        if (d < 5.2) clumpPenalty += (5.2 - d) * 0.85;
+      }
+
+      // 4. Attacking progression & shooting sightline bonus
+      const forwardGain = (cx - carrier.x) * attackDir;
+      const idealDistScore = -Math.abs(distToCarrier - 10.5) * 0.14;
+      const travelStability = -Math.hypot(cx - p.x, cz - p.z) * 0.055; // Prevent jitter
+      const roleProgressWeight = p.role === 'fwd' ? 0.22 : p.role === 'mid' ? 0.12 : -0.04;
+
+      const score =
+        laneClear * 3.6 +
+        Math.min(7.5, minOppDist) * 0.65 +
+        forwardGain * roleProgressWeight +
+        idealDistScore +
+        travelStability -
+        clumpPenalty;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = cx;
+        bestZ = cz;
+      }
+    }
+
+    out.x = bestX;
+    out.z = bestZ;
+  }
+
+  /**
+   * Evaluates all teammates for an AI passer using Passing Lane Clearance +
+   * Open Space + Forward Attacking Value.
+   */
+  private findBestPassOption(passer: PlayerEntity): {
+    target: PlayerEntity | null;
+    score: number;
+    laneClearance: number;
+  } {
+    const oppTeam: 'player' | 'ai' = passer.team === 'player' ? 'ai' : 'player';
+    const attackDir = passer.team === 'player' ? 1 : -1;
+    let bestTarget: PlayerEntity | null = null;
+    let bestScore = -Infinity;
+    let bestLane = 0;
+
+    for (let i = 0; i < this.players.length; i++) {
+      const tm = this.players[i];
+      if (tm.team !== passer.team || tm.id === passer.id || tm.role === 'gk') continue;
+      if (tm.stunTimer > 0.2) continue;
+
+      const dist = Math.hypot(tm.x - passer.x, tm.z - passer.z);
+      if (dist < 2.6 || dist > 26.0) continue;
+
+      const lane = this.evaluatePassingLane(passer.x, passer.z, tm.x, tm.z, oppTeam, true);
+      if (lane < 0.28) continue;
+
+      let minOppDist = 10;
+      for (let j = 0; j < this.players.length; j++) {
+        const o = this.players[j];
+        if (o.team !== oppTeam) continue;
+        const d = Math.hypot(o.x - tm.x, o.z - tm.z);
+        if (d < minOppDist) minOppDist = d;
+      }
+
+      const forwardAdv = (tm.x - passer.x) * attackDir;
+      const goalDist = Math.hypot(attackDir * PITCH_HALF_W - tm.x, tm.z);
+      const goalThreatBonus = goalDist < 14 ? (14 - goalDist) * 0.18 : 0;
+      const idealDistPenalty = Math.abs(dist - 10.5) * 0.08;
+
+      const score =
+        lane * 4.4 +
+        Math.min(6.5, minOppDist) * 0.55 +
+        forwardAdv * 0.22 +
+        goalThreatBonus -
+        idealDistPenalty;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestTarget = tm;
+        bestLane = lane;
+      }
+    }
+
+    return { target: bestTarget, score: bestScore, laneClearance: bestLane };
+  }
+
   private controlAiPlayer(p: PlayerEntity, dt: number): void {
     const aiScale = this.getTournamentAiScale();
     const diffSpeed =
@@ -3099,6 +3563,7 @@ export class MagiaSoccerEngine {
     let targetX = p.homeX;
     let targetZ = p.homeZ;
     const attackDir = p.team === 'player' ? 1 : -1;
+    const oppTeam: 'player' | 'ai' = p.team === 'player' ? 'ai' : 'player';
 
     if (p.role === 'gk') {
       const ownGoalX = p.team === 'player' ? -PITCH_HALF_W : PITCH_HALF_W;
@@ -3112,12 +3577,12 @@ export class MagiaSoccerEngine {
               ? 1.04
               : 0.92) * aiScale.gkReflexMult;
 
-      // Held ball: advance smoothly toward top of penalty area to scan, then launch throw/dropkick/clearance
+      // Held ball: stay disciplined near goal area (max 2.6u off line) before distributing
       if (this.ballOwner === p) {
-        const launchX = ownGoalX + frontDir * 6.2;
+        const launchX = ownGoalX + frontDir * 2.6;
         const stepDir = Math.sign(launchX - p.x);
-        p.vx = THREE.MathUtils.damp(p.vx, Math.abs(launchX - p.x) > 0.8 ? stepDir * 3.8 : 0, 8, dt);
-        p.vz = THREE.MathUtils.damp(p.vz, -p.z * 0.45, 8, dt);
+        p.vx = THREE.MathUtils.damp(p.vx, Math.abs(launchX - p.x) > 0.45 ? stepDir * 3.2 : 0, 9, dt);
+        p.vz = THREE.MathUtils.damp(p.vz, -p.z * 0.55, 9, dt);
         p.yaw = frontDir > 0 ? Math.PI / 2 : -Math.PI / 2;
         if (p.gkHoldTimer <= 0) {
           this.distributeFromGoalkeeper(p);
@@ -3135,32 +3600,65 @@ export class MagiaSoccerEngine {
         distBallToGoalLine > 0.3 &&
         distBallToGoalLine < 27.0;
 
-      // Check for dangerous high cross / lob dropping into the penalty box -> aerial punch-out!
-      const isHighBallInBox =
-        !this.ballOwner &&
-        this.ballPos.y > 1.48 &&
-        distBallToGoalLine > 0.8 &&
-        distBallToGoalLine < 11.2 &&
-        Math.abs(this.ballPos.z) < 8.4;
+      // Check whether a friendly field defender is already covering the threat/ball
+      let hasCoveringDefender = false;
+      let nearestOppDistToBall = 99;
+      for (let i = 0; i < this.players.length; i++) {
+        const other = this.players[i];
+        if (other.id === p.id || other.stunTimer > 0.25) continue;
+        if (other.team === p.team) {
+          const defDistToGoal = (other.x - ownGoalX) * frontDir;
+          const defDistToBall = Math.hypot(other.x - this.ballPos.x, other.z - this.ballPos.z);
+          if (defDistToBall < 4.6 || (defDistToGoal > 0.5 && defDistToGoal < distBallToGoalLine + 1.4 && Math.abs(other.z - this.ballPos.z) < 4.2)) {
+            hasCoveringDefender = true;
+          }
+        } else {
+          const oppDist = Math.hypot(other.x - this.ballPos.x, other.z - this.ballPos.z);
+          if (oppDist < nearestOppDistToBall) nearestOppDistToBall = oppDist;
+        }
+      }
 
-      // Check for opponent attacker entering the penalty area 1v1 -> aggressive box sweep & smother dive!
-      const attackerInBox =
+      // RARE EXIT 1: High cross / lob dropping directly inside the 6-yard goal box
+      const isRareHighCross =
+        !this.ballOwner &&
+        p.gkRushCooldown <= 0 &&
+        this.ballPos.y > 1.65 &&
+        distBallToGoalLine > 0.8 &&
+        distBallToGoalLine < 5.4 &&
+        Math.abs(this.ballPos.z) < 4.6;
+
+      // RARE EXIT 2A: Opposing attacker flying or jumping into the goal danger zone -> Aerial Box Intercept!
+      const isAirborneAttackerThreat =
         this.ballOwner !== null &&
         this.ballOwner.team !== p.team &&
-        distBallToGoalLine > 0.8 &&
-        distBallToGoalLine < 11.8 &&
-        Math.abs(this.ballPos.z) < 8.6;
+        this.ballOwner.y > 0.42 &&
+        distBallToGoalLine > 0.5 &&
+        distBallToGoalLine < 7.2 &&
+        Math.abs(this.ballPos.z) < 5.2;
 
-      // Check for loose / slow / bouncing ball anywhere in the penalty area -> rush out to claim!
-      const looseBallInBox =
+      // RARE EXIT 2B: True uncontested grounded 1v1 breakaway right in front of goal (no defender covering!)
+      const isRareBreakaway1v1 =
+        this.ballOwner !== null &&
+        this.ballOwner.team !== p.team &&
+        this.ballOwner.y <= 0.42 &&
+        !hasCoveringDefender &&
+        p.gkRushCooldown <= 0 &&
+        distBallToGoalLine > 0.8 &&
+        distBallToGoalLine < 6.4 &&
+        Math.abs(this.ballPos.z) < 4.5;
+
+      // RARE EXIT 3: Safe slow loose ball inside 6-yard box where GK clearly arrives first
+      const isRareSafeLooseClaim =
         !this.ballOwner &&
+        p.gkRushCooldown <= 0 &&
         distBallToGoalLine > 0.4 &&
-        distBallToGoalLine < 12.8 &&
-        Math.abs(this.ballPos.z) < 9.2 &&
-        ballSpeed < 10.5;
+        distBallToGoalLine < 5.4 &&
+        Math.abs(this.ballPos.z) < 4.6 &&
+        ballSpeed < 5.2 &&
+        distToBall + 1.5 < nearestOppDistToBall;
 
       if (isIncomingShot) {
-        // Predictive trajectory interception at keeper's plane
+        // Predictive trajectory interception tightly protecting the goal line
         const distToKeeperX = Math.max(0.25, (this.ballPos.x - p.x) * frontDir);
         const timeToLine = THREE.MathUtils.clamp(
           distToKeeperX / Math.max(4.5, ballTowardGoalSpeed),
@@ -3177,11 +3675,11 @@ export class MagiaSoccerEngine {
         const isShotOnFrame = Math.abs(predZ) < GOAL_HALF_W + 1.4;
         targetX =
           ownGoalX +
-          frontDir * THREE.MathUtils.clamp(1.4 + distBallToGoalLine * 0.08, 1.4, 3.2);
+          frontDir * THREE.MathUtils.clamp(1.25 + distBallToGoalLine * 0.045, 1.25, 2.35);
         targetZ = THREE.MathUtils.clamp(
-          isShotOnFrame ? predZ : this.ballPos.z * 0.65,
-          -GOAL_HALF_W - 0.35,
-          GOAL_HALF_W + 0.35,
+          isShotOnFrame ? predZ : this.ballPos.z * 0.62,
+          -GOAL_HALF_W - 0.3,
+          GOAL_HALF_W + 0.3,
         );
 
         // Trigger acrobatic diving lunge to reach corner & top-bin shots!
@@ -3205,7 +3703,7 @@ export class MagiaSoccerEngine {
           const requiredLatSpeed = Math.abs(lateralDelta) / Math.max(0.18, timeToLine);
           const diveLatSpeed = THREE.MathUtils.clamp(requiredLatSpeed * 1.1, 7.8, 14.2 * gkSkill);
           p.vz = diveDir * diveLatSpeed;
-          p.vx = frontDir * 1.65;
+          p.vx = frontDir * 1.1;
           if (predY > 1.0 || Math.abs(lateralDelta) > 1.3) {
             p.vy = THREE.MathUtils.clamp((predY - 0.42) * 4.3 + 1.9, 2.7, 8.5);
             p.y = Math.max(p.y, 0.08);
@@ -3215,67 +3713,54 @@ export class MagiaSoccerEngine {
           this.spawnParticles(p.x, p.y + 0.6, p.z, p.def.wingColor, 10, 4.6, 0.9);
           return;
         }
-      } else if (isHighBallInBox) {
-        // Charge beneath lofted cross/lob and leap to punch clear!
-        targetX = THREE.MathUtils.clamp(
-          this.ballPos.x + this.ballVel.x * 0.22,
-          ownGoalX * (frontDir > 0 ? 1 : -1) > 0 ? ownGoalX + 1.1 : -PITCH_HALF_W + 1.1,
-          PITCH_HALF_W - 1.1,
+      } else if (isAirborneAttackerThreat && this.ballOwner) {
+        // Hold goal-side intercept point and leap upward to contest jumping/flying attacker in mid-air (never slide beneath them!)
+        const airTargetOffset = THREE.MathUtils.clamp(distBallToGoalLine - 0.9, 1.25, 3.85);
+        targetX = ownGoalX + frontDir * airTargetOffset;
+        targetZ = THREE.MathUtils.clamp(
+          this.ballOwner.z + this.ballOwner.vz * 0.16,
+          -GOAL_HALF_W - 0.35,
+          GOAL_HALF_W + 0.35,
         );
+
+        if (distToBall < 3.65 && p.y <= 0.14 && p.diveCooldown <= 0) {
+          p.vy = THREE.MathUtils.clamp(7.4 + this.ballOwner.y * 1.45, 7.8, 10.6);
+          p.y = 0.08;
+          p.gkAction = 'punch';
+          p.gkActionTimer = 0.52;
+          p.gkActionMaxTime = 0.52;
+          p.diveCooldown = 0.85;
+          soundEngine.playJump();
+          this.spawnParticles(p.x, 0.55, p.z, p.def.wingColor, 12, 4.6, 0.9);
+        }
+      } else if (isRareHighCross) {
+        // Rare decisive aerial punch-out inside the 6-yard box
         targetX =
           frontDir > 0
-            ? THREE.MathUtils.clamp(this.ballPos.x + this.ballVel.x * 0.2, ownGoalX + 1.1, ownGoalX + 11.2)
-            : THREE.MathUtils.clamp(this.ballPos.x + this.ballVel.x * 0.2, ownGoalX - 11.2, ownGoalX - 1.1);
-        targetZ = THREE.MathUtils.clamp(this.ballPos.z + this.ballVel.z * 0.2, -8.2, 8.2);
+            ? THREE.MathUtils.clamp(this.ballPos.x + this.ballVel.x * 0.16, ownGoalX + 1.1, ownGoalX + 4.8)
+            : THREE.MathUtils.clamp(this.ballPos.x + this.ballVel.x * 0.16, ownGoalX - 4.8, ownGoalX - 1.1);
+        targetZ = THREE.MathUtils.clamp(this.ballPos.z + this.ballVel.z * 0.16, -4.4, 4.4);
 
-        if (distToBall < 2.65 && p.y <= 0.12 && p.diveCooldown <= 0) {
+        if (distToBall < 2.55 && p.y <= 0.12 && p.diveCooldown <= 0) {
           p.vy = 8.4;
           p.y = 0.08;
           p.gkAction = 'punch';
           p.gkActionTimer = 0.48;
           p.gkActionMaxTime = 0.48;
           p.diveCooldown = 0.85;
+          p.gkRushCooldown = 6.5;
           soundEngine.playJump();
           this.spawnParticles(p.x, 0.5, p.z, '#bae6fd', 10, 4.2, 0.85);
         }
-      } else if (attackerInBox) {
-        // Advance aggressively off the line into the box to meet the attacker 1v1!
-        const meetX =
-          frontDir > 0
-            ? THREE.MathUtils.clamp(this.ballPos.x - 1.2, ownGoalX + 1.5, ownGoalX + 9.4)
-            : THREE.MathUtils.clamp(this.ballPos.x + 1.2, ownGoalX - 9.4, ownGoalX - 1.5);
-        targetX = meetX;
-        targetZ = THREE.MathUtils.clamp(this.ballPos.z * 0.84, -7.8, 7.8);
-
-        // Within close 1v1 range -> launch low forward smothering dive at the ball!
-        if (distToBall < 3.45 && distToBall > 1.05 && p.diveCooldown <= 0 && p.y <= 0.15) {
-          const dxS = this.ballPos.x - p.x;
-          const dzS = this.ballPos.z - p.z;
-          const dS = Math.hypot(dxS, dzS) || 1;
-          p.gkAction = 'smother';
-          p.gkActionTimer = 0.44;
-          p.gkActionMaxTime = 0.44;
-          p.gkActionDirX = dxS / dS;
-          p.gkActionDirZ = dzS / dS;
-          p.diveCooldown = 1.05;
-          p.yaw = Math.atan2(p.gkActionDirX, p.gkActionDirZ);
-          soundEngine.playSlideTackle();
-          this.spawnParticles(p.x, 0.35, p.z, '#38bdf8', 10, 4.2, 0.85);
-          return;
-        }
-      } else if (looseBallInBox) {
-        // Sweeper-keeper sprint forward across the penalty area to meet & claim loose balls!
+      } else if (isRareBreakaway1v1) {
+        // Rare 1v1 smother exit ONLY when uncontested grounded attacker is inside 6-yard danger zone
         targetX =
           frontDir > 0
-            ? THREE.MathUtils.clamp(this.ballPos.x, ownGoalX + 1.2, ownGoalX + 12.2)
-            : THREE.MathUtils.clamp(this.ballPos.x, ownGoalX - 12.2, ownGoalX - 1.2);
-        targetZ = THREE.MathUtils.clamp(this.ballPos.z, -9.2, 9.2);
+            ? THREE.MathUtils.clamp(this.ballPos.x - 0.9, ownGoalX + 1.3, ownGoalX + 4.6)
+            : THREE.MathUtils.clamp(this.ballPos.x + 0.9, ownGoalX - 4.6, ownGoalX - 1.3);
+        targetZ = THREE.MathUtils.clamp(this.ballPos.z * 0.78, -3.9, 3.9);
 
-        // Quick smothering dive onto loose rolling ball if an opponent is closing in
-        const opponentNearLoose = this.players.some(
-          (o) => o.team !== p.team && Math.hypot(o.x - this.ballPos.x, o.z - this.ballPos.z) < 4.5,
-        );
-        if (opponentNearLoose && distToBall < 3.4 && distToBall > 1.25 && p.diveCooldown <= 0) {
+        if (distToBall < 3.1 && distToBall > 1.0 && p.diveCooldown <= 0 && p.y <= 0.15) {
           const dxS = this.ballPos.x - p.x;
           const dzS = this.ballPos.z - p.z;
           const dS = Math.hypot(dxS, dzS) || 1;
@@ -3284,83 +3769,192 @@ export class MagiaSoccerEngine {
           p.gkActionMaxTime = 0.42;
           p.gkActionDirX = dxS / dS;
           p.gkActionDirZ = dzS / dS;
-          p.diveCooldown = 0.95;
+          p.diveCooldown = 1.05;
+          p.gkRushCooldown = 7.8;
+          p.yaw = Math.atan2(p.gkActionDirX, p.gkActionDirZ);
           soundEngine.playSlideTackle();
+          this.spawnParticles(p.x, 0.35, p.z, '#38bdf8', 10, 4.2, 0.85);
           return;
         }
+      } else if (isRareSafeLooseClaim) {
+        // Rare safe 6-yard loose ball claim when GK clearly wins the race
+        targetX =
+          frontDir > 0
+            ? THREE.MathUtils.clamp(this.ballPos.x, ownGoalX + 1.1, ownGoalX + 5.0)
+            : THREE.MathUtils.clamp(this.ballPos.x, ownGoalX - 5.0, ownGoalX - 1.1);
+        targetZ = THREE.MathUtils.clamp(this.ballPos.z, -4.4, 4.4);
       } else {
-        // Smart angle-narrowing arc + proactive sweeper positioning when team attacks
-        const dangerProximity = THREE.MathUtils.clamp(1 - distBallToGoalLine / 26, 0, 1);
+        // Disciplined goal-line protection along the angle bisector (NEVER leaves goal open!)
+        const dangerProximity = THREE.MathUtils.clamp(1 - distBallToGoalLine / 24, 0, 1);
         const stepOffLine =
-          distBallToGoalLine > 28
-            ? 5.4 // Step up near top of box as sweeper when ball is in opponent half
-            : 1.55 + dangerProximity * 3.4;
+          distBallToGoalLine > 26
+            ? 1.65 // Stay safely near the line so long shots never find an empty net
+            : 1.25 + dangerProximity * 1.15; // Tight 1.25..2.40 units off goal line
         targetX = ownGoalX + frontDir * stepOffLine;
 
-        const maxArcZ = GOAL_HALF_W - 0.35;
-        const zRatio = distBallToGoalLine < 16 ? 0.68 : 0.45;
+        const maxArcZ = GOAL_HALF_W - 0.42;
+        const zRatio = distBallToGoalLine < 15 ? 0.62 : 0.38;
         targetZ = THREE.MathUtils.clamp(this.ballPos.z * zRatio, -maxArcZ, maxArcZ);
       }
 
-      // Dedicated high-agility goalkeeper lateral & box-rush footwork
+      // High-agility disciplined goalkeeper footwork
       const gkDx = targetX - p.x;
       const gkDz = targetZ - p.z;
       const gkDist = Math.hypot(gkDx, gkDz);
-      const gkUrgent = isIncomingShot || attackerInBox || looseBallInBox || isHighBallInBox;
-      const gkMaxSpeed = (gkUrgent ? 11.8 : 9.1) * gkSkill * (p.slowTimer > 0 ? 0.72 : 1.0);
+      const gkUrgent =
+        isIncomingShot ||
+        isAirborneAttackerThreat ||
+        isRareBreakaway1v1 ||
+        isRareSafeLooseClaim ||
+        isRareHighCross;
+      const gkMaxSpeed = (gkUrgent ? 11.6 : 9.4) * gkSkill * (p.slowTimer > 0 ? 0.72 : 1.0);
       let gkVx = 0;
       let gkVz = 0;
-      if (gkDist > 0.14) {
-        const ramp = Math.min(1, gkDist / 0.8);
+      if (gkDist > 0.12) {
+        const ramp = Math.min(1, gkDist / 0.75);
         gkVx = (gkDx / gkDist) * gkMaxSpeed * ramp;
         gkVz = (gkDz / gkDist) * gkMaxSpeed * ramp;
       }
-      const gkDamp = gkUrgent ? 17 : 12;
+      const gkDamp = gkUrgent ? 17 : 13;
       p.vx = THREE.MathUtils.damp(p.vx, gkVx, gkDamp, dt);
       p.vz = THREE.MathUtils.damp(p.vz, gkVz, gkDamp, dt);
       p.yaw = Math.atan2(this.ballPos.x - p.x, this.ballPos.z - p.z);
       return;
     } else if (this.ballOwner === p) {
       const goalX = attackDir * PITCH_HALF_W;
-      targetX = goalX;
-      targetZ = THREE.MathUtils.clamp(p.z * 0.7, -3.2, 3.2);
+      const steerInfo = this.computeDribbleSteering(p, goalX, attackDir, this.aiSteerScratch);
+      targetX = this.aiSteerScratch.x;
+      targetZ = this.aiSteerScratch.z;
 
       const distToGoal = Math.hypot(goalX - p.x, 0 - p.z);
-      const magicRate = 1.4 * (p.team === 'ai' ? aiScale.magicRateMult : 1);
-      const shotRate = 2.1 * (p.team === 'ai' ? aiScale.shotRateMult : 1);
-      const shotPower = p.team === 'ai' ? 0.92 * aiScale.shotPowerMult : 0.92;
-      const passRate = p.team === 'ai' && aiScale.roundLevel >= 3 ? 0.68 : 0.45;
+      const shotLane = this.evaluatePassingLane(p.x, p.z, goalX, 0, oppTeam, true);
+      const magicRate = 1.65 * (p.team === 'ai' ? aiScale.magicRateMult : 1);
+      const shotRate = 2.35 * (p.team === 'ai' ? aiScale.shotRateMult : 1);
+      const shotPower = p.team === 'ai' ? 0.94 * aiScale.shotPowerMult : 0.92;
+
+      // Tactical sprint burst into wide-open dribbling lanes or to break free of close pressure
+      if (
+        p.team === 'ai' &&
+        p.dashCooldown <= 0 &&
+        p.slideTimer <= 0 &&
+        ((steerInfo.nearestThreat > 3.6 && steerInfo.openAhead > 0.56 && distToGoal > 11.5) ||
+          (steerInfo.nearestThreat < 2.8 && steerInfo.openAhead > 0.42))
+      ) {
+        const dashChance =
+          (this.config.difficulty === 'leggenda' ? 1.4 : this.config.difficulty === 'incantatore' ? 0.85 : 0.45) *
+          aiScale.speedMult;
+        if (Math.random() < dt * dashChance) {
+          p.dashTimer = 0.34;
+          p.dashCooldown = 2.2;
+          soundEngine.playDash();
+          this.spawnParticles(p.x, 0.55, p.z, p.def.accentColor, 6, 3.2, 0.72);
+        }
+      }
+
+      // Utility-based Ball Carrier Decision Making (Magic -> Clear Shot -> Smart Pass -> Dribble)
+      const bestPass = this.findBestPassOption(p);
+      const underHeavyPressure = steerInfo.nearestThreat < 3.35;
+      const hasPrimeShot =
+        distToGoal < (p.superShotTimer > 0 ? 19.5 : 15.8) &&
+        Math.abs(p.z) < 8.4 &&
+        (shotLane > 0.42 || distToGoal < 9.5);
 
       if (
         p.team === 'ai' &&
         this.aiMagicCharge >= 100 &&
-        distToGoal < 17.5 &&
+        distToGoal < 18.5 &&
+        shotLane > 0.38 &&
         Math.random() < dt * magicRate
       ) {
         this.castMagicPower(p);
         this.aiMagicCharge = 0;
-      } else if (distToGoal < 14.5 && Math.random() < dt * shotRate) {
-        this.shootBall(p, shotPower, false);
-      } else if (Math.random() < dt * passRate) {
-        this.passBall(p);
+      } else if (hasPrimeShot) {
+        // Higher shooting probability when sightline is clean and close to box
+        const angleFactor = THREE.MathUtils.clamp(1.25 - Math.abs(p.z) / 11.5, 0.45, 1.2);
+        const effectiveShotRate = shotRate * (0.65 + shotLane * 0.85) * angleFactor;
+        if (Math.random() < dt * effectiveShotRate) {
+          this.shootBall(p, shotPower, false);
+        } else if (
+          bestPass.target &&
+          bestPass.laneClearance > 0.65 &&
+          underHeavyPressure &&
+          Math.random() < dt * 2.4
+        ) {
+          this.passBall(p);
+        }
+      } else if (bestPass.target) {
+        // Pass decisively when pressed OR when a teammate makes an open dangerous run
+        let passChance = p.team === 'ai' ? 0.38 + aiScale.roundLevel * 0.1 : 0.35;
+        if (underHeavyPressure && bestPass.laneClearance > 0.45) {
+          passChance = 3.2; // Quick escape pass before losing possession
+        } else if (bestPass.score > 4.9 && bestPass.laneClearance > 0.62) {
+          passChance = 1.65; // Killer through-pass to open runner
+        }
+        if (Math.random() < dt * passChance) {
+          this.passBall(p);
+        }
       }
     } else {
       const isTeamWithBall = this.ballOwner?.team === p.team;
-      if (isTeamWithBall) {
-        // Spread dynamically by tactical role
-        const advance =
-          p.role === 'fwd' ? 9.5 : p.role === 'mid' ? 4.5 : -2.5;
-        targetX = THREE.MathUtils.clamp(
-          this.ballPos.x + attackDir * advance,
-          -PITCH_HALF_W + 4,
-          PITCH_HALF_W - 4,
-        );
-        targetZ = p.homeZ;
+      if (isTeamWithBall && this.ballOwner) {
+        // Off-ball attacking support: dynamically run into highest-utility open support spot
+        this.computeBestSupportSpot(p, this.ballOwner, attackDir, this.aiSpotScratch);
+        targetX = this.aiSpotScratch.x;
+        targetZ = this.aiSpotScratch.z;
       } else {
         const isClosestChaser = this.isClosestFieldTeammateToBall(p);
+        const ownGoalX = p.team === 'player' ? -PITCH_HALF_W : PITCH_HALF_W;
+        const defendDir = p.team === 'player' ? -1 : 1; // points toward own goal
+
         if (isClosestChaser) {
-          targetX = this.ballPos.x;
-          targetZ = this.ballPos.z;
+          // Primary Presser: predictive interception + goal-side containment
+          const carrier = this.ballOwner;
+          if (carrier && carrier.team !== p.team) {
+            const predX = carrier.x + carrier.vx * 0.22;
+            const predZ = carrier.z + carrier.vz * 0.22;
+            // Shift slightly goal-side so defender jockeys between carrier and goal
+            const toOwnGoalX = ownGoalX - predX;
+            const toOwnGoalZ = -predZ * 0.35;
+            const gLen = Math.hypot(toOwnGoalX, toOwnGoalZ) || 1;
+            const containOffset = Math.hypot(p.x - carrier.x, p.z - carrier.z) > 2.2 ? 0.95 : 0.25;
+            targetX = THREE.MathUtils.clamp(
+              predX + (toOwnGoalX / gLen) * containOffset,
+              -PITCH_HALF_W + 1.8,
+              PITCH_HALF_W - 1.8,
+            );
+            targetZ = THREE.MathUtils.clamp(
+              predZ + (toOwnGoalZ / gLen) * containOffset,
+              -PITCH_HALF_D + 1.4,
+              PITCH_HALF_D - 1.4,
+            );
+          } else {
+            // Loose ball: intercept predicted rolling position
+            targetX = THREE.MathUtils.clamp(
+              this.ballPos.x + this.ballVel.x * 0.2,
+              -PITCH_HALF_W + 1.6,
+              PITCH_HALF_W - 1.6,
+            );
+            targetZ = THREE.MathUtils.clamp(
+              this.ballPos.z + this.ballVel.z * 0.2,
+              -PITCH_HALF_D + 1.4,
+              PITCH_HALF_D - 1.4,
+            );
+          }
+
+          const distBall = Math.hypot(this.ballPos.x - p.x, this.ballPos.z - p.z);
+
+          // Recovery sprint when chasing down a breakaway
+          if (
+            p.team === 'ai' &&
+            p.dashCooldown <= 0 &&
+            distBall > 3.8 &&
+            distBall < 11.0 &&
+            Math.random() < dt * (0.9 * aiScale.speedMult)
+          ) {
+            p.dashTimer = 0.32;
+            p.dashCooldown = 2.4;
+          }
+
           const allowSlide =
             this.config.difficulty !== 'apprendista' || aiScale.roundLevel >= 2;
           if (
@@ -3370,23 +3964,27 @@ export class MagiaSoccerEngine {
             p.slideCooldown <= 0 &&
             allowSlide
           ) {
-            const distBall = Math.hypot(this.ballPos.x - p.x, this.ballPos.z - p.z);
             const baseRate =
               this.config.difficulty === 'leggenda'
-                ? 0.95
+                ? 1.05
                 : this.config.difficulty === 'incantatore'
-                ? 0.46
+                ? 0.52
                 : 0.34;
             const rate = baseRate * aiScale.slideRateMult;
-            if (distBall > 1.25 && distBall < 3.25 && Math.random() < dt * rate) {
+            if (distBall > 1.3 && distBall < 3.25 && Math.random() < dt * rate) {
               this.startSlideTackle(p, false);
               return;
             }
           }
         } else {
-          // Opportunistically collect a nearby field bonus if close (wider search in deeper tournament rounds)
+          // Secondary Defenders: Opportunistic nearby bonus -> Cover-Shadow Man-Marking & Central Box Protection
           let nearestBonus: FieldBonusSlot | null = null;
-          let nearestBonusDist = p.team === 'ai' ? 7.5 + aiScale.roundLevel * 1.1 : 7.5;
+          const ballNearOwnGoal = Math.abs(this.ballPos.x - ownGoalX) < 14;
+          let nearestBonusDist = ballNearOwnGoal
+            ? 4.2
+            : p.team === 'ai'
+            ? 7.2 + aiScale.roundLevel * 0.9
+            : 7.0;
           for (const b of this.fieldBonuses) {
             if (!b.active) continue;
             const bd = Math.hypot(b.x - p.x, b.z - p.z);
@@ -3395,17 +3993,77 @@ export class MagiaSoccerEngine {
               nearestBonus = b;
             }
           }
+
           if (nearestBonus) {
             targetX = nearestBonus.x;
             targetZ = nearestBonus.z;
           } else {
-            // Hold tactical zone shifting gently toward ball
-            targetX = THREE.MathUtils.clamp(
-              p.homeX * 0.55 + this.ballPos.x * 0.45,
-              -PITCH_HALF_W + 4,
-              PITCH_HALF_W - 4,
-            );
-            targetZ = p.homeZ * 0.65 + this.ballPos.z * 0.35;
+            // Find the most dangerous unmarked opposing off-ball attacker to Cover-Shadow mark
+            let markTarget: PlayerEntity | null = null;
+            let bestThreatScore = -Infinity;
+
+            for (let i = 0; i < this.players.length; i++) {
+              const opp = this.players[i];
+              if (opp.team !== oppTeam || opp.role === 'gk' || opp === this.ballOwner) continue;
+              const oppDistToOurGoal = Math.hypot(opp.x - ownGoalX, opp.z);
+              const myDistToOpp = Math.hypot(opp.x - p.x, opp.z - p.z);
+              // Skip if another friendly defender is already much closer to marking this attacker
+              let alreadyMarked = false;
+              for (let j = 0; j < this.players.length; j++) {
+                const mate = this.players[j];
+                if (mate.team !== p.team || mate.id === p.id || mate.role === 'gk') continue;
+                if (Math.hypot(mate.x - opp.x, mate.z - opp.z) + 1.8 < myDistToOpp) {
+                  alreadyMarked = true;
+                  break;
+                }
+              }
+              if (alreadyMarked) continue;
+
+              const threatScore = (32 - oppDistToOurGoal) * 1.15 - myDistToOpp * 0.38;
+              if (threatScore > bestThreatScore) {
+                bestThreatScore = threatScore;
+                markTarget = opp;
+              }
+            }
+
+            if (p.role === 'def' && ballNearOwnGoal) {
+              // Anchor central defensive cover right in front of the goalkeeper when ball is deep
+              const anchorX = ownGoalX - defendDir * 5.8;
+              const coverX = markTarget
+                ? markTarget.x * 0.5 + anchorX * 0.5
+                : this.ballPos.x * 0.45 + anchorX * 0.55;
+              const coverZ = markTarget
+                ? markTarget.z * 0.62 + this.ballPos.z * 0.25
+                : this.ballPos.z * 0.55;
+              targetX = THREE.MathUtils.clamp(coverX, -PITCH_HALF_W + 3.2, PITCH_HALF_W - 3.2);
+              targetZ = THREE.MathUtils.clamp(coverZ, -GOAL_HALF_W - 3.2, GOAL_HALF_W + 3.2);
+            } else if (markTarget) {
+              // Cover Shadow: position between dangerous attacker, our goal, and the passing lane from the ball!
+              const goalSideX = markTarget.x + defendDir * 1.6;
+              const goalSideZ = markTarget.z * 0.9;
+              targetX = THREE.MathUtils.clamp(
+                goalSideX * 0.7 + this.ballPos.x * 0.3,
+                -PITCH_HALF_W + 3.2,
+                PITCH_HALF_W - 3.2,
+              );
+              targetZ = THREE.MathUtils.clamp(
+                goalSideZ * 0.72 + this.ballPos.z * 0.28,
+                -PITCH_HALF_D + 1.8,
+                PITCH_HALF_D - 1.8,
+              );
+            } else {
+              // Compact zonal block shifting toward ball & protecting central corridor
+              targetX = THREE.MathUtils.clamp(
+                p.homeX * 0.48 + this.ballPos.x * 0.52,
+                -PITCH_HALF_W + 4,
+                PITCH_HALF_W - 4,
+              );
+              targetZ = THREE.MathUtils.clamp(
+                p.homeZ * 0.55 + this.ballPos.z * 0.45,
+                -PITCH_HALF_D + 2.0,
+                PITCH_HALF_D - 2.0,
+              );
+            }
           }
         }
       }
@@ -3416,13 +4074,13 @@ export class MagiaSoccerEngine {
     const dist = Math.hypot(dx, dz);
     let targetVx = 0;
     let targetVz = 0;
-    if (dist > 0.4) {
+    if (dist > 0.35) {
       targetVx = (dx / dist) * baseSpeed * mult;
       targetVz = (dz / dist) * baseSpeed * mult;
     }
 
-    p.vx = THREE.MathUtils.damp(p.vx, targetVx, 8.5, dt);
-    p.vz = THREE.MathUtils.damp(p.vz, targetVz, 8.5, dt);
+    p.vx = THREE.MathUtils.damp(p.vx, targetVx, 9.2, dt);
+    p.vz = THREE.MathUtils.damp(p.vz, targetVz, 9.2, dt);
   }
 
   private isClosestFieldTeammateToBall(candidate: PlayerEntity): boolean {
@@ -3665,15 +4323,22 @@ export class MagiaSoccerEngine {
     let bestTarget = teammates[0];
     let bestScore = -Infinity;
 
-    for (const tm of teammates) {
-      const dx = tm.x - passer.x;
-      const dz = tm.z - passer.z;
-      const dist = Math.max(0.5, Math.hypot(dx, dz));
-      const align = (dx / dist) * aimX + (dz / dist) * aimZ;
-      const score = align * 2.5 - dist * 0.045;
-      if (score > bestScore) {
-        bestScore = score;
-        bestTarget = tm;
+    if (passer.team === 'ai') {
+      const smartOption = this.findBestPassOption(passer);
+      if (smartOption.target) {
+        bestTarget = smartOption.target;
+      }
+    } else {
+      for (const tm of teammates) {
+        const dx = tm.x - passer.x;
+        const dz = tm.z - passer.z;
+        const dist = Math.max(0.5, Math.hypot(dx, dz));
+        const align = (dx / dist) * aimX + (dz / dist) * aimZ;
+        const score = align * 2.5 - dist * 0.045;
+        if (score > bestScore) {
+          bestScore = score;
+          bestTarget = tm;
+        }
       }
     }
 
@@ -4069,12 +4734,67 @@ export class MagiaSoccerEngine {
       for (let j = i + 1; j < this.players.length; j++) {
         const a = this.players[i];
         const b = this.players[j];
-        if (Math.abs(a.y - b.y) > 1.05) continue;
+        const hasGk = a.role === 'gk' || b.role === 'gk';
+        const maxVertOverlap = hasGk ? 1.75 : 1.05;
+        if (Math.abs(a.y - b.y) > maxVertOverlap) continue;
+
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz);
-        const minDist = PLAYER_RADIUS * 1.55;
+        const minDist = hasGk ? PLAYER_RADIUS * 1.72 : PLAYER_RADIUS * 1.55;
         if (dist < minDist && dist > 0.001) {
+          // Dedicated goalkeeper clash handling (protects GK hands & delegates aerial clashes cleanly!)
+          if (hasGk && a.team !== b.team) {
+            const gk = a.role === 'gk' ? a : b;
+            const opp = a.role === 'gk' ? b : a;
+
+            // If opposing attacker is jumping or flying, resolve via dedicated 3D aerial clash physics
+            if (this.ballOwner === opp && opp.y > 0.32) {
+              this.checkGoalkeeperAerialClash(gk);
+              // Gentle body separation only if vertically overlapping
+              if (Math.abs(gk.y - opp.y) < 1.25) {
+                const frontDir = gk.team === 'player' ? 1 : -1;
+                opp.x += frontDir * (minDist - dist) * 0.65;
+              }
+              continue;
+            }
+
+            // Physical separation giving GK stability on their line
+            const overlap = minDist - dist;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            if (a === gk) {
+              a.x -= nx * overlap * 0.22;
+              a.z -= nz * overlap * 0.22;
+              b.x += nx * overlap * 0.78;
+              b.z += nz * overlap * 0.78;
+            } else {
+              a.x -= nx * overlap * 0.78;
+              a.z -= nz * overlap * 0.78;
+              b.x += nx * overlap * 0.22;
+              b.z += nz * overlap * 0.22;
+            }
+
+            // Never allow attackers to steal the ball directly out of the goalkeeper's hands!
+            if (this.ballOwner === gk) continue;
+
+            // Grounded 1v1 body collision with goalkeeper -> strong keeper claim!
+            if (this.ballOwner === opp && this.ballPickupLock <= 0 && gk.stunTimer <= 0) {
+              const frontDir = gk.team === 'player' ? 1 : -1;
+              if (Math.random() < 0.68) {
+                this.ballOwner = gk;
+                this.ballMagicShotTimer = 0;
+                this.ballPickupLock = 0.42;
+                gk.gkHoldTimer = 0.48;
+                opp.stunTimer = Math.max(opp.stunTimer, 0.55);
+                opp.vx = frontDir * 3.8;
+                soundEngine.playSave(false);
+                this.spawnParticles(this.ballPos.x, 0.7, this.ballPos.z, '#38bdf8', 14, 4.6, 0.9);
+              }
+            }
+            continue;
+          }
+
           const overlap = (minDist - dist) * 0.5;
           const nx = dx / dist;
           const nz = dz / dist;
